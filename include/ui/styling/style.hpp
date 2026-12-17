@@ -1,16 +1,26 @@
 #pragma once
-#ifndef UI_STYLING_STYLES_HPP_
-#define UI_STYLING_STYLES_HPP_
+
+#include <array>
+#include <cstdint>
+#include <string_view>
 
 namespace UI::Styling
 {
-    enum class EStyle
+    enum class EStyle : std::uint8_t
     {
         ImClassicStyle,
         ImDarkStyle,
         ImLightStyle,
         CustomDark
     };
-}
 
-#endif // UI_STYLING_STYLES_HPP_
+    inline constexpr std::array AllStyles { EStyle::ImClassicStyle,
+                                            EStyle::ImDarkStyle,
+                                            EStyle::ImLightStyle,
+                                            EStyle::CustomDark };
+
+    void ApplyStyle(EStyle style);
+
+    [[nodiscard]] std::string_view ToString(EStyle style);
+} // namespace UI::Styling
+

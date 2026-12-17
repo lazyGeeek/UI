@@ -1,90 +1,110 @@
-set(CMAKE_POLICY_DEFAULT_CMP0077 NEW)
-set(CMAKE_POLICY_DEFAULT_CMP0135 NEW)
-cmake_minimum_required(VERSION 3.18)
+cmake_minimum_required(VERSION 3.25)
 
-set(UI_PROJECT "UI")
+list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 
-project(${UI_PROJECT} CXX)
+if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+    include(UICheckTools)
+    ui_check_build_tools()
+endif()
 
-set(CMAKE_CXX_STANDARD 20)
+project(UI LANGUAGES C CXX)
+
+# ---- Options -----------------------------------------------------------------
+# Normally set by the presets in CMakePresets.json.
+
+# The renderer: Vulkan (ON) or OpenGL 3 (OFF), never both.
+# Set by the user (-D or an earlier configure), not just the default below.
+if(DEFINED CACHE{UI_USE_VULKAN})
+    set(ui_vulkan_was_set TRUE)
+else()
+    set(ui_vulkan_was_set FALSE)
+endif()
+
+option(UI_USE_VULKAN "Render ImGui with Vulkan (ON) or OpenGL 3 (OFF)" OFF)
+option(UI_STRICT "Warnings as errors and clang-tidy in Debug" ${PROJECT_IS_TOP_LEVEL})
+option(BUILD_TESTING "Build the unit tests" OFF)
+option(ENABLE_ASAN "Build with ASan and UBSan" OFF)
+option(ENABLE_TSAN "Build with TSan" OFF)
+option(ENABLE_COVERAGE "Build with coverage instrumentation" OFF)
+
+if(NOT PROJECT_IS_TOP_LEVEL AND DEFINED WINDOW_USE_VULKAN)
+    if(ui_vulkan_was_set AND
+       ((UI_USE_VULKAN AND NOT WINDOW_USE_VULKAN) OR (NOT UI_USE_VULKAN AND WINDOW_USE_VULKAN)))
+        message(WARNING
+            "UI_USE_VULKAN=${UI_USE_VULKAN} is ignored: UI uses the same graphics "
+            "API as the Window library (WINDOW_USE_VULKAN=${WINDOW_USE_VULKAN}).")
+    endif()
+    set(UI_USE_VULKAN ${WINDOW_USE_VULKAN} CACHE BOOL
+        "Render ImGui with Vulkan (ON) or OpenGL 3 (OFF)" FORCE)
+endif()
+
+if(UI_USE_VULKAN)
+    set(UI_RENDERER "Vulkan")
+else()
+    set(UI_RENDERER "OpenGL")
+endif()
+message(STATUS "UI renderer: ${UI_RENDERER}")
+
+if(PROJECT_IS_TOP_LEVEL)
+    ui_check_compiler()
+    if(NOT CMAKE_CONFIGURATION_TYPES AND NOT CMAKE_BUILD_TYPE)
+        set(CMAKE_BUILD_TYPE Debug CACHE STRING "Build type" FORCE)
+    endif()
+endif()
+
+# ---- Global settings ---------------------------------------------------------
+
+set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
-
-find_package(Vulkan REQUIRED)
-
-if(MSVC)
-    set(CMAKE_GENERATOR_PLATFORM ${CMAKE_VS_PLATFORM_NAME})
-    set(CMAKE_BUILD_TYPE Debug)
-endif()
-
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 set(CMAKE_WINDOWS_EXPORT_ALL_SYMBOLS ON)
-set(CMAKE_DEBUG_POSTFIX "" CACHE BOOL "" FORCE)
-set(LIBRARY_SUFFIX "" CACHE BOOL "" FORCE)
 
-set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_SOURCE_DIR}/bin/${CMAKE_SYSTEM_NAME}/${CMAKE_GENERATOR_PLATFORM})
-set(CMAKE_RUNTIME_OUTPUT_DIRECTORY_DEBUG ${CMAKE_SOURCE_DIR}/bin/${CMAKE_SYSTEM_NAME}/${CMAKE_GENERATOR_PLATFORM})
-set(CMAKE_RUNTIME_OUTPUT_DIRECTORY_RELEASE ${CMAKE_SOURCE_DIR}/bin/${CMAKE_SYSTEM_NAME}/${CMAKE_GENERATOR_PLATFORM})
-set(CMAKE_LIBRARY_OUTPUT_DIRECTORY ${CMAKE_SOURCE_DIR}/bin/${CMAKE_SYSTEM_NAME}/${CMAKE_GENERATOR_PLATFORM})
-set(CMAKE_LIBRARY_OUTPUT_DIRECTORY_DEBUG ${CMAKE_SOURCE_DIR}/bin/${CMAKE_SYSTEM_NAME}/${CMAKE_GENERATOR_PLATFORM})
-set(CMAKE_LIBRARY_OUTPUT_DIRECTORY_RELEASE ${CMAKE_SOURCE_DIR}/bin/${CMAKE_SYSTEM_NAME}/${CMAKE_GENERATOR_PLATFORM})
-
-file(
-    GLOB_RECURSE UI_BINS_LIST
-    "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/bins/*.*"
-)
-
-file(
-    GLOB_RECURSE UI_LIBS_LIST
-    "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/libs/*.*"
-)
-
-foreach (BIN_FILE ${UI_BINS_LIST})
-    get_filename_component(BIN_NAME "${BIN_FILE}" NAME)
-    file(COPY_FILE ${BIN_FILE} ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}${BIN_NAME} ONLY_IF_DIFFERENT)
-endforeach()
-
-foreach (LIB_FILE ${UI_LIBS_LIST})
-    get_filename_component(LIB_NAME "${LIB_FILE}" NAME)
-    file(COPY_FILE ${LIB_FILE} ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}${LIB_NAME} ONLY_IF_DIFFERENT)
-endforeach()
-
-file(
-    GLOB_RECURSE UI_CODE_LIST
-    LIST_DIRECTORIES false
-    "${CMAKE_CURRENT_SOURCE_DIR}/src/*.c*"
-    "${CMAKE_CURRENT_SOURCE_DIR}/include/ui/*.h*"
-    "${CMAKE_CURRENT_SOURCE_DIR}/include/ui/*.inl"
-    "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/include/imgui/imgui.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/include/imgui/imgui.h"
-    "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/include/imgui/imgui_draw.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/include/imgui/imgui_internal.h"
-    "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/include/imgui/imgui_widgets.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/include/imgui/imgui_tables.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/include/imgui/backends/imgui_impl_glfw.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/include/imgui/backends/imgui_impl_glfw.h"
-    "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/include/imgui/backends/imgui_impl_vulkan.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/include/imgui/backends/imgui_impl_vulkan.h"
-)
-
-add_library(${UI_PROJECT} SHARED ${UI_CODE_LIST})
-
-target_link_libraries(${UI_PROJECT} ${UI_BINS_LIST} ${Vulkan_LIBRARIES})
-target_include_directories(${UI_PROJECT} PUBLIC 
-    ${CMAKE_CURRENT_SOURCE_DIR}/include
-    ${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/include
-    ${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/include/imgui
-    ${Vulkan_INCLUDE_DIRS})
-
-foreach(CODE_FILE IN ITEMS ${UI_CODE_LIST})
-    get_filename_component(CODE_FILE_PATH "${CODE_FILE}" PATH)
-    file(RELATIVE_PATH CODE_FILE_RELATIVE_PATH "${CMAKE_SOURCE_DIR}" "${CODE_FILE_PATH}")
-    string(REPLACE "\\" "/" GROUP_PATH "${CODE_FILE_RELATIVE_PATH}")
-    file(RELATIVE_PATH EXTERNAL_INCLUDE_RELATIVE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/" "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/include")
-    string(REPLACE ${EXTERNAL_INCLUDE_RELATIVE_PATH} "" GROUP_PATH "${GROUP_PATH}")
-    string(REPLACE "src" "" GROUP_PATH "${GROUP_PATH}")
-    string(REPLACE "include/ui" "" GROUP_PATH "${GROUP_PATH}")
-    source_group("${GROUP_PATH}" FILES "${CODE_FILE}")
-endforeach()
-
-if(MSVC)
-    set_property(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR} PROPERTY VS_STARTUP_PROJECT Engine)
+if(PROJECT_IS_TOP_LEVEL)
+    include(UIOutputDirectories)
 endif()
+
+include(UIProjectOptions)
+include(UIThirdParty)
+
+# ---- Targets -----------------------------------------------------------------
+
+file(GLOB_RECURSE UI_SOURCES CONFIGURE_DEPENDS "src/*.cpp")
+file(GLOB_RECURSE UI_HEADERS CONFIGURE_DEPENDS "include/ui/*.hpp" "include/ui/*.inl")
+
+# Only the selected renderer is built.
+if(UI_USE_VULKAN)
+    set(UI_UNUSED_RENDERER "opengl_renderer")
+else()
+    set(UI_UNUSED_RENDERER "vulkan_renderer")
+endif()
+
+list(FILTER UI_SOURCES EXCLUDE REGEX "/src/renderers/${UI_UNUSED_RENDERER}\\.cpp$")
+list(FILTER UI_HEADERS EXCLUDE REGEX "/include/ui/renderers/${UI_UNUSED_RENDERER}\\.hpp$")
+
+add_library(UI SHARED ${UI_SOURCES} ${UI_HEADERS})
+add_library(UI::UI ALIAS UI)
+target_compile_features(UI PUBLIC cxx_std_23)
+target_include_directories(UI PUBLIC
+    "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>")
+
+# Private headers (e.g. panels/window_panel.hpp) live next to the sources and
+# are not part of the public interface.
+target_include_directories(UI PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+
+# Consumers see exactly one of UI_USE_VULKAN and UI_USE_OPENGL.
+target_compile_definitions(UI PUBLIC
+    $<IF:$<BOOL:${UI_USE_VULKAN}>,UI_USE_VULKAN,UI_USE_OPENGL>)
+
+ui_link_thirdparty(UI)
+ui_set_project_options(UI)
+
+source_group(TREE "${CMAKE_CURRENT_SOURCE_DIR}" FILES ${UI_SOURCES} ${UI_HEADERS})
+
+# ---- Tests -------------------------------------------------------------------
+
+if(BUILD_TESTING AND PROJECT_IS_TOP_LEVEL)
+    enable_testing()
+    add_subdirectory(tests)
+endif()
+
