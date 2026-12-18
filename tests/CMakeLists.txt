@@ -2,7 +2,7 @@ include(FetchContent)
 include(GoogleTest)
 
 set(INSTALL_GTEST OFF)
-set(gtest_force_shared_crt ON) # Use the same MSVC runtime as the project.
+set(gtest_force_shared_crt ON)
 FetchContent_Declare(googletest
     URL https://github.com/google/googletest/releases/download/v1.17.0/googletest-1.17.0.tar.gz
     URL_HASH SHA256=65fab701d9829d38cb77c14acdc431d2108bfdbf8979e40eb8ae567edf10b27c
@@ -35,4 +35,3 @@ gtest_discover_tests(ui_tests
     WORKING_DIRECTORY "$<TARGET_FILE_DIR:ui_tests>"
     PROPERTIES ENVIRONMENT "${UI_TEST_ENVIRONMENT}"
     DISCOVERY_TIMEOUT 60)
-

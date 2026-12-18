@@ -10,15 +10,6 @@ endif()
 project(UI LANGUAGES C CXX)
 
 # ---- Options -----------------------------------------------------------------
-# Normally set by the presets in CMakePresets.json.
-
-# The renderer: Vulkan (ON) or OpenGL 3 (OFF), never both.
-# Set by the user (-D or an earlier configure), not just the default below.
-if(DEFINED CACHE{UI_USE_VULKAN})
-    set(ui_vulkan_was_set TRUE)
-else()
-    set(ui_vulkan_was_set FALSE)
-endif()
 
 option(UI_USE_VULKAN "Render ImGui with Vulkan (ON) or OpenGL 3 (OFF)" OFF)
 option(UI_STRICT "Warnings as errors and clang-tidy in Debug" ${PROJECT_IS_TOP_LEVEL})
@@ -27,21 +18,12 @@ option(ENABLE_ASAN "Build with ASan and UBSan" OFF)
 option(ENABLE_TSAN "Build with TSan" OFF)
 option(ENABLE_COVERAGE "Build with coverage instrumentation" OFF)
 
-if(NOT PROJECT_IS_TOP_LEVEL AND DEFINED WINDOW_USE_VULKAN)
-    if(ui_vulkan_was_set AND
-       ((UI_USE_VULKAN AND NOT WINDOW_USE_VULKAN) OR (NOT UI_USE_VULKAN AND WINDOW_USE_VULKAN)))
-        message(WARNING
-            "UI_USE_VULKAN=${UI_USE_VULKAN} is ignored: UI uses the same graphics "
-            "API as the Window library (WINDOW_USE_VULKAN=${WINDOW_USE_VULKAN}).")
-    endif()
-    set(UI_USE_VULKAN ${WINDOW_USE_VULKAN} CACHE BOOL
-        "Render ImGui with Vulkan (ON) or OpenGL 3 (OFF)" FORCE)
-endif()
-
 if(UI_USE_VULKAN)
     set(UI_RENDERER "Vulkan")
+    set(UI_UNUSED_RENDERER "opengl_renderer")
 else()
     set(UI_RENDERER "OpenGL")
+    set(UI_UNUSED_RENDERER "vulkan_renderer")
 endif()
 message(STATUS "UI renderer: ${UI_RENDERER}")
 
@@ -71,28 +53,15 @@ include(UIThirdParty)
 
 file(GLOB_RECURSE UI_SOURCES CONFIGURE_DEPENDS "src/*.cpp")
 file(GLOB_RECURSE UI_HEADERS CONFIGURE_DEPENDS "include/ui/*.hpp" "include/ui/*.inl")
-
-# Only the selected renderer is built.
-if(UI_USE_VULKAN)
-    set(UI_UNUSED_RENDERER "opengl_renderer")
-else()
-    set(UI_UNUSED_RENDERER "vulkan_renderer")
-endif()
-
 list(FILTER UI_SOURCES EXCLUDE REGEX "/src/renderers/${UI_UNUSED_RENDERER}\\.cpp$")
 list(FILTER UI_HEADERS EXCLUDE REGEX "/include/ui/renderers/${UI_UNUSED_RENDERER}\\.hpp$")
 
 add_library(UI SHARED ${UI_SOURCES} ${UI_HEADERS})
 add_library(UI::UI ALIAS UI)
 target_compile_features(UI PUBLIC cxx_std_23)
-target_include_directories(UI PUBLIC
-    "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>")
-
-# Private headers (e.g. panels/window_panel.hpp) live next to the sources and
-# are not part of the public interface.
-target_include_directories(UI PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
-
-# Consumers see exactly one of UI_USE_VULKAN and UI_USE_OPENGL.
+target_include_directories(UI
+    PUBLIC "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>"
+    PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_compile_definitions(UI PUBLIC
     $<IF:$<BOOL:${UI_USE_VULKAN}>,UI_USE_VULKAN,UI_USE_OPENGL>)
 
@@ -107,4 +76,3 @@ if(BUILD_TESTING AND PROJECT_IS_TOP_LEVEL)
     enable_testing()
     add_subdirectory(tests)
 endif()
-

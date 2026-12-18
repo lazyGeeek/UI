@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, Vulkan]
+    branches: [main]
   pull_request:
   workflow_dispatch:
 
@@ -25,17 +25,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # tests: Debug + clang-tidy + unit tests
-        # asan:  Debug + clang-tidy + unit tests under ASan/UBSan
-        # release: optimized build, no tests
-        preset: [tests, asan, release]
-        # UI is built with exactly one renderer: UI_USE_VULKAN=ON or OFF.
+        preset: [tests, asan, coverage, release]
         renderer: [opengl, vulkan]
 
     env:
-      # Renderer tests fail instead of skipping when there is no display/GPU.
       UI_TESTS_REQUIRE_GPU: "1"
-      # Mesa software rendering: llvmpipe (OpenGL) and lavapipe (Vulkan).
       LIBGL_ALWAYS_SOFTWARE: "1"
 
     steps:
@@ -48,16 +42,10 @@ jobs:
           chmod +x llvm.sh
           sudo ./llvm.sh "$LLVM_VERSION"
           sudo apt-get install -y "clang-tidy-$LLVM_VERSION" "libclang-rt-$LLVM_VERSION-dev"
-          # The presets call plain clang/clang++/clang-tidy. The runner already
-          # has Clang 18 in /usr/bin, so link the wanted version from
-          # /usr/local/bin, which comes first in PATH.
-          for tool in clang clang++ clang-tidy; do
+          for tool in clang clang++ clang-tidy llvm-cov; do
             sudo ln -sf "/usr/bin/$tool-$LLVM_VERSION" "/usr/local/bin/$tool"
           done
           hash -r
-          clang++ --version
-          clang-tidy --version
-          # Fail early if another version is still picked up.
           clang++ --version | grep -q "clang version $LLVM_VERSION\."
           clang-tidy --version | grep -q "LLVM version $LLVM_VERSION\."
 
@@ -65,16 +53,18 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y \
-            ninja-build \
+            ninja-build gcovr \
             libglfw3-dev \
             libvulkan-dev mesa-vulkan-drivers \
             libgl1 libglx-mesa0 libgl1-mesa-dri \
             xvfb
 
-      # GLFW is not bundled: with no GLFW in the binary folder, the
-      # build uses the installed libglfw3-dev.
-      - name: Unpack ImGui
+      - name: Build third-party dependencies
         run: python3 thirdparty/build_dependencies.py
+
+      - name: Allow sanitizers to map memory
+        if: matrix.preset == 'asan'
+        run: sudo sysctl vm.mmap_rnd_bits=28
 
       - name: Configure
         run: >
@@ -82,11 +72,27 @@ jobs:
           -DUI_USE_VULKAN=${{ matrix.renderer == 'vulkan' && 'ON' || 'OFF' }}
 
       - name: Build
-        run: cmake --build --preset ${{ matrix.preset }}
+        run: cmake --build --preset ${{ matrix.preset }} -- -k 0
 
       - name: Test
         if: matrix.preset != 'release'
         run: xvfb-run --auto-servernum --server-args="-screen 0 1280x720x24" ctest --preset ${{ matrix.preset }}
+
+      - name: Coverage report
+        if: matrix.preset == 'coverage'
+        run: |
+          mkdir -p coverage
+          gcovr --root . --gcov-executable "llvm-cov gcov" \
+            --filter 'src/' --filter 'include/' \
+            --print-summary --html-details coverage/index.html \
+            build/coverage | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload coverage report
+        if: matrix.preset == 'coverage'
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-report-${{ matrix.renderer }}
+          path: coverage/
 
   format:
     name: clang-format
@@ -104,5 +110,5 @@ jobs:
 
       - name: Check formatting
         run: |
-          git ls-files 'include/*.hpp' 'src/*.cpp' 'tests/*.cpp' 'tests/*.hpp' \
+          git ls-files 'include/*.hpp' 'src/*.cpp' 'src/*.hpp' 'tests/*.cpp' 'tests/*.hpp' \
             | xargs "clang-format-$LLVM_VERSION" --dry-run --Werror

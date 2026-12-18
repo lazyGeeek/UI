@@ -35,15 +35,15 @@ build time, on top of [GLFW](https://www.glfw.org/).
 
 ## Overview
 
-The application creates one `UIManager`. Any part of the program (the
-application, the renderer, the core, ...) defines its own panels by deriving
-from `IPanel` and adds them to the manager's canvas. Every frame, the manager
+The application creates one `UIManager`. Any module of the program defines
+its own panels by deriving from `IPanel` and adds them to the manager's
+canvas. Every frame, the manager
 draws the canvas.
 
 ```mermaid
 flowchart LR
     App["Application"] -->|"creates, Render()"| Manager["UIManager"]
-    Modules["Renderer, Core, Application, ..."] -->|"GetCanvas().AddPanel()"| Canvas
+    Modules["Application modules"] -->|"GetCanvas().AddPanel()"| Canvas
     Manager --> Canvas["Canvas"]
     Manager --> Renderer["IRenderer: OpenGL or Vulkan"]
     Canvas --> Panels["IPanel: your panels, StyleEditorPanel"]
@@ -539,13 +539,14 @@ target_link_libraries(MyApp PRIVATE UI::UI)
 
 ```
 UI/
-├── .github/workflows/ci.yml   CI: build, clang-tidy, tests (+ASan), formatting
+├── .github/workflows/ci.yml   CI: build, clang-tidy, tests (+ASan, coverage), formatting
 ├── cmake/
-│   ├── UICheckTools.cmake         Checks for Ninja, Clang, clang-tidy, runtimes
-│   ├── UIOutputDirectories.cmake  bin/<arch>/<os>/<config>
-│   ├── UIProjectOptions.cmake     Warnings, clang-tidy, sanitizers, coverage
-│   ├── UIGlfw.cmake               Finds GLFW (parent target, binary folder, installed)
-│   └── UIThirdParty.cmake         ImGui object library, Vulkan
+│   ├── UICheckTools.cmake          Checks for Ninja, Clang, clang-tidy, runtimes
+│   ├── UIOutputDirectories.cmake   bin/<arch>/<os>/<config>
+│   ├── UIProjectOptions.cmake      Warnings, clang-tidy, sanitizers, coverage
+│   ├── UIRemoveCoverageData.cmake  Deletes stale .gcda files before linking
+│   ├── UIGlfw.cmake                Finds GLFW (parent target, binary folder, installed)
+│   └── UIThirdParty.cmake          ImGui object library, Vulkan
 ├── docs/Architecture.md       Design and internals
 ├── include/ui/                Public headers
 │   ├── ui_manager.hpp, canvas.hpp, non_copyable.hpp
@@ -575,11 +576,12 @@ with Clang 21:
 | --- | --- |
 | `tests` | Debug build with clang-tidy and `-Werror`; all tests under Xvfb, renderer tests included (Mesa llvmpipe and lavapipe). |
 | `asan` | The same, under ASan and UBSan. |
+| `coverage` | The same, with coverage; the HTML report is uploaded as an artifact. |
 | `release` | Optimized build. |
 | `clang-format` | Checks formatting against `.clang-format`. |
 
-The `tests`, `asan` and `release` jobs run twice, once per renderer
-(`UI_USE_VULKAN=OFF` and `ON`).
+The `tests`, `asan`, `coverage` and `release` jobs run twice, once per
+renderer (`UI_USE_VULKAN=OFF` and `ON`).
 
 CI installs GLFW from `libglfw3-dev`; the dependency script only unpacks
 ImGui.

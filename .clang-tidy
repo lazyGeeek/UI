@@ -1,6 +1,4 @@
-# bugprone-signed-bitwise is disabled because ImGui's flag types (ImGuiWindowFlags,
-# ImGuiConfigFlags, ...) are signed ints by design: every flag operation would
-# need a NOLINT.
+# ImGui flag types are signed ints by design.
 Checks: 'clang-analyzer-*,bugprone-*,performance-*,modernize-*,-modernize-use-trailing-return-type,-bugprone-signed-bitwise'
 WarningsAsErrors: '*'
 HeaderFilterRegex: '.*/(include/ui|src|tests)/.*'

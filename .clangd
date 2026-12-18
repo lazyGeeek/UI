@@ -4,8 +4,6 @@ CompileFlags:
     - -std=c++23
     - -Wall
     - -Wextra
-    - "-I./include"
-    - "-isystem./thirdparty/include/imgui"
   Compiler: clang++
 
 Diagnostics:

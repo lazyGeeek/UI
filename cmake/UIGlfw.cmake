@@ -1,8 +1,7 @@
 set(UI_GLFW_INCLUDE_DIR "" CACHE PATH
     "Folder containing GLFW/glfw3.h (optional search hint)")
 
-# The binary output folders of this build. Their names may contain $<CONFIG>,
-# which find_library() cannot evaluate: expand it for each configuration.
+# find_library() cannot evaluate $<CONFIG>: expand it for each configuration.
 function(ui_binary_output_dirs out_var)
     if(CMAKE_CONFIGURATION_TYPES)
         set(configs ${CMAKE_CONFIGURATION_TYPES})
@@ -27,6 +26,8 @@ function(ui_binary_output_dirs out_var)
     set(${out_var} "${dirs}" PARENT_SCOPE)
 endfunction()
 
+# ---- 1. A parent's target ----------------------------------------------------
+
 if(TARGET glfw)
     add_library(UI::glfw ALIAS glfw)
     message(STATUS "UI uses GLFW from the target 'glfw'")
@@ -37,7 +38,6 @@ endif()
 
 ui_binary_output_dirs(ui_output_dirs)
 if(ui_output_dirs)
-    # Unix: the shared library itself. Windows: the import library.
     find_library(UI_GLFW_LIBRARY NAMES glfw glfw3dll glfw3
         PATHS ${ui_output_dirs} NO_DEFAULT_PATH NO_CACHE)
 endif()
@@ -90,4 +90,3 @@ message(FATAL_ERROR
     "GLFW/glfw3.h> (or CMAKE_INCLUDE_PATH / CMAKE_PREFIX_PATH), or\n"
     "  - install GLFW (e.g. libglfw3-dev) or set glfw3_DIR, or\n"
     "  - define a 'glfw' target before adding UI.")
-
