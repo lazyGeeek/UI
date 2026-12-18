@@ -1,79 +1,94 @@
-#include "ui/panels/window_panel.hpp"
+#include "panels/window_panel.hpp"
 
-#include <imgui/imgui.h>
-#include <imgui/imgui_internal.h>
-
-#include "ui/widgets/buttons/button.hpp"
+#include <format>
+#include <utility>
 
 namespace UI::Panels
 {
-    WindowPanel::WindowPanel(const std::string& name, bool opened,
-        const Settings::PanelWindowSettings& windowSettings,
-        float x, float y, float width, float height,
-        Settings::EVerticalAlignment defaultVerticalAlignment,
-        Settings::EHorizontalAlignment defaultHorizontalAlignment) :
-        TransformablePanel(x, y, width, height, defaultVerticalAlignment, defaultHorizontalAlignment),
-        m_name { name },
-        m_opened { opened },
-        m_windowSettings { windowSettings }
+    ImGuiWindowFlags ToImGuiWindowFlags(const WindowPanelSettings& settings)
     {
-        m_autoSize = windowSettings.AutoSize;
+        ImGuiWindowFlags flags = ImGuiWindowFlags_None;
+
+        if (!settings.Resizable)
+            flags |= ImGuiWindowFlags_NoResize;
+
+        if (!settings.Movable)
+            flags |= ImGuiWindowFlags_NoMove;
+
+        if (!settings.Dockable)
+            flags |= ImGuiWindowFlags_NoDocking;
+
+        if (!settings.Scrollable)
+            flags |= ImGuiWindowFlags_NoScrollbar |
+                     ImGuiWindowFlags_NoScrollWithMouse;
+
+        if (settings.HideBackground)
+            flags |= ImGuiWindowFlags_NoBackground;
+
+        if (settings.ForceHorizontalScrollbar)
+            flags |= ImGuiWindowFlags_AlwaysHorizontalScrollbar;
+
+        if (settings.ForceVerticalScrollbar)
+            flags |= ImGuiWindowFlags_AlwaysVerticalScrollbar;
+
+        if (settings.AllowHorizontalScrollbar)
+            flags |= ImGuiWindowFlags_HorizontalScrollbar;
+
+        if (!settings.BringToFrontOnFocus)
+            flags |= ImGuiWindowFlags_NoBringToFrontOnFocus;
+
+        if (!settings.Collapsable)
+            flags |= ImGuiWindowFlags_NoCollapse;
+
+        if (!settings.AllowInputs)
+            flags |= ImGuiWindowFlags_NoInputs;
+
+        if (!settings.TitleBar)
+            flags |= ImGuiWindowFlags_NoTitleBar;
+
+        if (settings.AutoSize)
+            flags |= ImGuiWindowFlags_AlwaysAutoResize;
+
+        return flags;
     }
 
-    WindowPanel::~WindowPanel()
-    {
-        RemoveAllWidgets();
-    }
+    WindowPanel::WindowPanel(std::string title, WindowPanelSettings settings)
+        : m_title(std::move(title)), m_settings(settings)
+    {}
 
     void WindowPanel::Open()
     {
-        if (m_opened)
-            return;
-
-        m_opened = true;
-        OpenEvent.Invoke();
+        SetOpened(true);
     }
 
     void WindowPanel::Close()
     {
-        if (!m_opened)
+        SetOpened(false);
+    }
+
+    void WindowPanel::SetOpened(bool opened)
+    {
+        if (m_opened == opened)
             return;
 
-        m_opened = false;
-        CloseEvent.Invoke();
-    }
+        m_opened = opened;
 
-    void WindowPanel::Focus()
-    {
-        ImGui::SetWindowFocus((m_name + m_panelId).c_str());
-    }
-
-    void WindowPanel::SetOpened(bool value)
-    {
-        if (value == m_opened)
-            return;
-
-        m_opened = value;
-
-        if (m_opened)
-            OpenEvent.Invoke();
-        else
-            CloseEvent.Invoke();
-    }
-
-    bool WindowPanel::IsAppearing() const
-    {
-        if (ImGuiWindow* window = ImGui::FindWindowByName((m_name + GetPanelId()).c_str()); window)
-            return window->Appearing;
-        else
-            return false;
+        if (m_opened && m_onOpen)
+            m_onOpen();
+        else if (!m_opened && m_onClose)
+            m_onClose();
     }
 
     bool WindowPanel::IsOpened() const
     {
         return m_opened;
     }
-    
+
+    void WindowPanel::Focus()
+    {
+        m_mustFocus = true;
+    }
+
     bool WindowPanel::IsHovered() const
     {
         return m_hovered;
@@ -84,146 +99,115 @@ namespace UI::Panels
         return m_focused;
     }
 
-    void WindowPanel::ScrollToBottom()
+    bool WindowPanel::IsAppearing() const
     {
-        m_mustScrollToBottom = true;
-    }
-    
-    void WindowPanel::ScrollToTop()
-    {
-        m_mustScrollToTop = true;
-    }
-    
-    void WindowPanel::ScrollToRight()
-    {
-        m_mustScrollToRight = true;
-    }
-    
-    void WindowPanel::ScrollToLeft()
-    {
-        m_mustScrollToLeft = true;
+        return m_appearing;
     }
 
-    bool WindowPanel::IsScrolledToBottom() const
+    ImVec2 WindowPanel::GetPosition() const
     {
-        return m_mustScrollToBottom;
-    }
-    
-    bool WindowPanel::IsScrolledToTop() const
-    {
-        return m_mustScrollToTop;
-    }
-    
-    bool WindowPanel::IsScrolledToRight() const
-    {
-        return m_mustScrollToRight;
-    }
-    
-    bool WindowPanel::IsScrolledToLeft() const
-    {
-        return m_mustScrollToLeft;
+        return m_position;
     }
 
-    bool WindowPanel::IsAutoSize() const
+    ImVec2 WindowPanel::GetSize() const
     {
-        return m_autoSize;
-    }
-    
-    void WindowPanel::SetAutoSize(bool autoSize)
-    {
-        m_autoSize = autoSize;
+        return m_size;
     }
 
-    bool WindowPanel::IsPaddingsDisabled() const
+    void WindowPanel::SetPosition(ImVec2 position)
     {
-        return m_disablePaddings;
-    }
-    
-    void WindowPanel::DisablePaddings(bool value)
-    {
-        m_disablePaddings = value;
+        if (position.x < 0.0f || position.y < 0.0f)
+            return;
+
+        m_pendingPosition = position;
     }
 
-    void WindowPanel::DrawImpl()
+    void WindowPanel::SetSize(ImVec2 size)
+    {
+        if (size.x < 0.0f || size.y < 0.0f)
+            return;
+
+        m_pendingSize = size;
+    }
+
+    const std::string& WindowPanel::GetTitle() const
+    {
+        return m_title;
+    }
+
+    void WindowPanel::SetTitle(std::string title)
+    {
+        m_title = std::move(title);
+    }
+
+    const WindowPanelSettings& WindowPanel::GetSettings() const
+    {
+        return m_settings;
+    }
+
+    void WindowPanel::SetSettings(const WindowPanelSettings& settings)
+    {
+        m_settings = settings;
+    }
+
+    void WindowPanel::SetOnOpen(std::function<void()> callback)
+    {
+        m_onOpen = std::move(callback);
+    }
+
+    void WindowPanel::SetOnClose(std::function<void()> callback)
+    {
+        m_onClose = std::move(callback);
+    }
+
+    std::string WindowPanel::GetImGuiLabel() const
+    {
+        return std::format("{}###{}", m_title, GetId().substr(2));
+    }
+
+    void WindowPanel::Draw()
     {
         if (!m_opened)
             return;
 
-        int windowFlags = ImGuiWindowFlags_None;
+        if (const auto position =
+                std::exchange(m_pendingPosition, std::nullopt))
+            ImGui::SetNextWindowPos(*position);
 
-        if (!m_windowSettings.Resizable)               windowFlags |= ImGuiWindowFlags_NoResize;
-        if (!m_windowSettings.Movable)                 windowFlags |= ImGuiWindowFlags_NoMove;
-        if (!m_windowSettings.Dockable)                windowFlags |= ImGuiWindowFlags_NoDocking;
-        if (m_windowSettings.HideBackground)           windowFlags |= ImGuiWindowFlags_NoBackground;
-        if (m_windowSettings.ForceHorizontalScrollbar) windowFlags |= ImGuiWindowFlags_AlwaysHorizontalScrollbar;
-        if (m_windowSettings.ForceVerticalScrollbar)   windowFlags |= ImGuiWindowFlags_AlwaysVerticalScrollbar;
-        if (m_windowSettings.AllowHorizontalScrollbar) windowFlags |= ImGuiWindowFlags_HorizontalScrollbar;
-        if (!m_windowSettings.BringToFrontOnFocus)     windowFlags |= ImGuiWindowFlags_NoBringToFrontOnFocus;
-        if (!m_windowSettings.Collapsable)             windowFlags |= ImGuiWindowFlags_NoCollapse;
-        if (!m_windowSettings.AllowInputs)             windowFlags |= ImGuiWindowFlags_NoInputs;
-        if (!m_windowSettings.Scrollable)              windowFlags |= ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoScrollbar;
-        if (!m_windowSettings.TitleBar)                windowFlags |= ImGuiWindowFlags_NoTitleBar;
-        if (m_autoSize)                                windowFlags |= ImGuiWindowFlags_AlwaysAutoResize;
+        if (const auto size = std::exchange(m_pendingSize, std::nullopt))
+            ImGui::SetNextWindowSize(*size);
 
-        ImVec2 minSizeConstraint(m_minWidth, m_minHeight);
-        ImVec2 maxSizeConstraint(m_maxWidth, m_maxHeight);
+        if (std::exchange(m_mustFocus, false))
+            ImGui::SetNextWindowFocus();
 
-        if (minSizeConstraint.x <= 0.0f || minSizeConstraint.y <= 0.0f)
-            minSizeConstraint = { 0.0f, 0.0f };
+        if (!m_settings.Paddings)
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,
+                                ImVec2 { 0.0f, 0.0f });
 
-        if (maxSizeConstraint.x <= 0.0f || maxSizeConstraint.y <= 0.0f)
-            maxSizeConstraint = { 100000.0f, 100000.0f };
+        bool opened = true;
+        const std::string label = GetImGuiLabel();
+        const bool visible =
+            ImGui::Begin(label.c_str(), m_settings.Closable ? &opened : nullptr,
+                         ToImGuiWindowFlags(m_settings));
 
-        ImGui::SetNextWindowSizeConstraints(minSizeConstraint, maxSizeConstraint);
+        if (!m_settings.Paddings)
+            ImGui::PopStyleVar();
 
-        if (m_disablePaddings)
-            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+        m_hovered = ImGui::IsWindowHovered();
+        m_focused = ImGui::IsWindowFocused();
+        m_appearing = ImGui::IsWindowAppearing();
+        m_position = ImGui::GetWindowPos();
+        m_size = ImGui::GetWindowSize();
 
-        if (ImGui::Begin((m_name + m_panelId).c_str(), m_windowSettings.Closable ? &m_opened : nullptr, windowFlags))
-        {
-            m_hovered = ImGui::IsWindowHovered();
-            m_focused = ImGui::IsWindowFocused();
-
-            float scrollY = ImGui::GetScrollY();
-
-            m_scrolledToBottom = scrollY == ImGui::GetScrollMaxY();
-            m_scrolledToTop = scrollY == 0.0f;
-
-            if (!m_opened)
-                CloseEvent.Invoke();
-
-            Update();
-
-            if (m_mustScrollToBottom)
-            {
-                ImGui::SetScrollY(ImGui::GetScrollMaxY());
-                m_mustScrollToBottom = false;
-            }
-
-            if (m_mustScrollToTop)
-            {
-                ImGui::SetScrollY(0.0f);
-                m_mustScrollToTop = false;
-            }
-
-            if (m_mustScrollToRight)
-            {
-                ImGui::SetScrollX(ImGui::GetScrollMaxX());
-                m_mustScrollToRight = false;
-            }
-
-            if (m_mustScrollToLeft)
-            {
-                ImGui::SetScrollX(0.0f);
-                m_mustScrollToLeft = false;
-            }
-
-            DrawWidgets();
-        }
+        if (visible)
+            DrawContent();
 
         ImGui::End();
 
-        if (m_disablePaddings)
-            ImGui::PopStyleVar();
+        if (!opened)
+            Close();
     }
-}
+
+    void WindowPanel::DrawContent()
+    {}
+} // namespace UI::Panels

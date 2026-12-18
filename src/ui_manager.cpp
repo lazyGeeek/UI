@@ -1,228 +1,295 @@
 #include "ui/ui_manager.hpp"
 
-#include <imgui/imgui.h>
-#include <imgui/backends/imgui_impl_opengl3.h>
+#include <imgui.h>
+
+#include <algorithm>
+#include <cmath>
+#include <stdexcept>
+#include <system_error>
+#include <utility>
 
 namespace UI
 {
-    UIManager::UIManager(GLFWwindow* window, const std::filesystem::path& saveFile, const std::string& glslVersion)
+    UIManager::UIManager(std::unique_ptr<Renderers::IRenderer> renderer,
+                         const std::filesystem::path& layoutFile)
+        : m_renderer(std::move(renderer))
     {
-        ImGui::CreateContext();
-        ImGui::GetIO().ConfigWindowsMoveFromTitleBarOnly = true;
+        if (!m_renderer)
+            throw std::invalid_argument("UIManager: renderer must not be null");
 
-        SetEditorLayoutSaveFilename(saveFile);
+        IMGUI_CHECKVERSION();
+        m_context = ImGui::CreateContext();
 
-        m_currentCanvas = std::make_shared<UI::Modules::Canvas>();
+        ImGuiIO& io = ImGui::GetIO();
+        io.ConfigWindowsMoveFromTitleBarOnly = true;
+        io.IniFilename = nullptr;
+        SetLayoutSaveFile(layoutFile);
 
-        ImGui_ImplGlfw_InitForOpenGL(window, true);
-        ImGui_ImplOpenGL3_Init(glslVersion.c_str());
+        try {
+            m_renderer->Init();
+        } catch (...) {
+            ImGui::DestroyContext(std::exchange(m_context, nullptr));
+            throw;
+        }
     }
 
     UIManager::~UIManager()
     {
-        ImGui_ImplOpenGL3_Shutdown();
-        ImGui_ImplGlfw_Shutdown();
-        ImGui::DestroyContext();
+        makeCurrent();
+
+        m_canvas.RemoveAllPanels();
         m_fonts.clear();
+        m_renderer->Shutdown();
+
+        ImGui::DestroyContext(std::exchange(m_context, nullptr));
     }
 
-    void UIManager::ApplyStyle(UI::Styling::EStyle style)
+    void UIManager::ApplyStyle(Styling::EStyle style)
     {
-        ImGuiStyle* newStyle = &ImGui::GetStyle();
-    
-        switch (style)
-        {
-            case UI::Styling::EStyle::ImClassicStyle: ImGui::StyleColorsClassic(); break;
-            case UI::Styling::EStyle::ImDarkStyle:    ImGui::StyleColorsDark();    break;
-            case UI::Styling::EStyle::ImLightStyle:   ImGui::StyleColorsLight();   break;
-            case UI::Styling::EStyle::CustomDark:
-            {
-                newStyle->WindowPadding     = ImVec2(15, 15);
-                newStyle->WindowRounding    = 3.0f;
-                newStyle->FramePadding      = ImVec2(5, 5);
-                newStyle->FrameRounding     = 3.0f;
-                newStyle->ItemSpacing       = ImVec2(12, 8);
-                newStyle->ItemInnerSpacing  = ImVec2(8, 6);
-                newStyle->IndentSpacing     = 25.0f;
-                newStyle->ScrollbarSize     = 15.0f;
-                newStyle->ScrollbarRounding = 5.0f;
-                newStyle->GrabMinSize       = 5.0f;
-                newStyle->GrabRounding      = 0.0f;
-                newStyle->TabRounding       = 0.0f;
-                newStyle->ChildRounding     = 0.0f;
-                newStyle->PopupRounding     = 0.0f;
-        
-                newStyle->WindowBorderSize = 1.0f;
-                newStyle->FrameBorderSize  = 0.0f;
-                newStyle->PopupBorderSize  = 1.0f;
-
-                ImVec4* colors = ImGui::GetStyle().Colors;
-                colors[ImGuiCol_Text]                  = ImVec4(0.96f, 0.96f, 0.99f, 1.00f);
-                colors[ImGuiCol_TextDisabled]          = ImVec4(0.50f, 0.50f, 0.50f, 1.00f);
-                colors[ImGuiCol_WindowBg]              = ImVec4(0.09f, 0.09f, 0.10f, 1.00f);
-                colors[ImGuiCol_ChildBg]               = ImVec4(0.09f, 0.09f, 0.10f, 1.00f);
-                colors[ImGuiCol_PopupBg]               = ImVec4(0.06f, 0.06f, 0.07f, 1.00f);
-                colors[ImGuiCol_Border]                = ImVec4(0.12f, 0.12f, 0.14f, 1.00f);
-                colors[ImGuiCol_BorderShadow]          = ImVec4(0.00f, 0.00f, 0.00f, 0.00f);
-                colors[ImGuiCol_FrameBg]               = ImVec4(0.12f, 0.12f, 0.13f, 1.00f);
-                colors[ImGuiCol_FrameBgHovered]        = ImVec4(0.20f, 0.20f, 0.22f, 1.00f);
-                colors[ImGuiCol_FrameBgActive]         = ImVec4(0.27f, 0.27f, 0.29f, 1.00f);
-                colors[ImGuiCol_TitleBg]               = ImVec4(0.07f, 0.07f, 0.07f, 1.00f);
-                colors[ImGuiCol_TitleBgActive]         = ImVec4(0.07f, 0.07f, 0.07f, 1.00f);
-                colors[ImGuiCol_TitleBgCollapsed]      = ImVec4(0.07f, 0.07f, 0.07f, 1.00f);
-                colors[ImGuiCol_MenuBarBg]             = ImVec4(0.07f, 0.07f, 0.07f, 1.00f);
-                colors[ImGuiCol_ScrollbarBg]           = ImVec4(0.07f, 0.07f, 0.07f, 1.00f);
-                colors[ImGuiCol_ScrollbarGrab]         = ImVec4(0.31f, 0.31f, 0.32f, 1.00f);
-                colors[ImGuiCol_ScrollbarGrabHovered]  = ImVec4(0.41f, 0.41f, 0.42f, 1.00f);
-                colors[ImGuiCol_ScrollbarGrabActive]   = ImVec4(0.51f, 0.51f, 0.53f, 1.00f);
-                colors[ImGuiCol_CheckMark]             = ImVec4(0.44f, 0.44f, 0.47f, 1.00f);
-                colors[ImGuiCol_SliderGrab]            = ImVec4(0.44f, 0.44f, 0.47f, 1.00f);
-                colors[ImGuiCol_SliderGrabActive]      = ImVec4(0.59f, 0.59f, 0.61f, 1.00f);
-                colors[ImGuiCol_Button]                = ImVec4(0.20f, 0.20f, 0.22f, 1.00f);
-                colors[ImGuiCol_ButtonHovered]         = ImVec4(0.44f, 0.44f, 0.47f, 1.00f);
-                colors[ImGuiCol_ButtonActive]          = ImVec4(0.59f, 0.59f, 0.61f, 1.00f);
-                colors[ImGuiCol_Header]                = ImVec4(0.20f, 0.20f, 0.22f, 1.00f);
-                colors[ImGuiCol_HeaderHovered]         = ImVec4(0.44f, 0.44f, 0.47f, 1.00f);
-                colors[ImGuiCol_HeaderActive]          = ImVec4(0.59f, 0.59f, 0.61f, 1.00f);
-                colors[ImGuiCol_Separator]             = ImVec4(1.00f, 1.00f, 1.00f, 0.20f);
-                colors[ImGuiCol_SeparatorHovered]      = ImVec4(0.44f, 0.44f, 0.47f, 0.39f);
-                colors[ImGuiCol_SeparatorActive]       = ImVec4(0.44f, 0.44f, 0.47f, 0.59f);
-                colors[ImGuiCol_ResizeGrip]            = ImVec4(0.26f, 0.59f, 0.98f, 0.00f);
-                colors[ImGuiCol_ResizeGripHovered]     = ImVec4(0.26f, 0.59f, 0.98f, 0.00f);
-                colors[ImGuiCol_ResizeGripActive]      = ImVec4(0.26f, 0.59f, 0.98f, 0.00f);
-                colors[ImGuiCol_Tab]                   = ImVec4(0.20f, 0.20f, 0.22f, 1.00f);
-                colors[ImGuiCol_TabHovered]            = ImVec4(0.44f, 0.44f, 0.47f, 1.00f);
-                colors[ImGuiCol_TabActive]             = ImVec4(0.44f, 0.44f, 0.47f, 1.00f);
-                colors[ImGuiCol_TabUnfocused]          = ImVec4(0.20f, 0.20f, 0.22f, 0.39f);
-                colors[ImGuiCol_TabUnfocusedActive]    = ImVec4(0.44f, 0.44f, 0.47f, 0.39f);
-                colors[ImGuiCol_DockingPreview]        = ImVec4(0.91f, 0.62f, 0.00f, 0.78f);
-                colors[ImGuiCol_DockingEmptyBg]        = ImVec4(0.20f, 0.20f, 0.20f, 1.00f);
-                colors[ImGuiCol_PlotLines]             = ImVec4(0.96f, 0.96f, 0.99f, 1.00f);
-                colors[ImGuiCol_PlotLinesHovered]      = ImVec4(0.12f, 1.00f, 0.12f, 1.00f);
-                colors[ImGuiCol_PlotHistogram]         = ImVec4(0.96f, 0.96f, 0.99f, 1.00f);
-                colors[ImGuiCol_PlotHistogramHovered]  = ImVec4(0.12f, 1.00f, 0.12f, 1.00f);
-                colors[ImGuiCol_TextSelectedBg]        = ImVec4(0.26f, 0.59f, 0.98f, 0.35f);
-                colors[ImGuiCol_DragDropTarget]        = ImVec4(0.91f, 0.62f, 0.00f, 1.00f);
-                colors[ImGuiCol_NavHighlight]          = ImVec4(0.26f, 0.59f, 0.98f, 1.00f);
-                colors[ImGuiCol_NavWindowingHighlight] = ImVec4(1.00f, 1.00f, 1.00f, 0.70f);
-                colors[ImGuiCol_NavWindowingDimBg]     = ImVec4(0.80f, 0.80f, 0.80f, 0.20f);
-                colors[ImGuiCol_ModalWindowDimBg]      = ImVec4(0.80f, 0.80f, 0.80f, 0.35f);
-                break;
-            }
-        }        
+        makeCurrent();
+        Styling::ApplyStyle(style);
     }
 
-    bool UIManager::LoadFont(const std::string& id, const std::filesystem::path& fontFile, float fontSize)
+    std::expected<void, EFontError>
+    UIManager::LoadFont(const std::string& id,
+                        const std::filesystem::path& fontFile, float fontSize)
     {
-        if (m_fonts.count(id) == 0)
-        {
-            auto& io = ImGui::GetIO();
-            ImFont* fontInstance = io.Fonts->AddFontFromFileTTF(fontFile.string().c_str(), fontSize);
+        if (m_fonts.contains(id))
+            return std::unexpected(EFontError::AlreadyLoaded);
 
-            if (fontInstance)
-            {
-                m_fonts[id] = fontInstance;
-                return true;
-            }
-        }
+        if (!(fontSize > 0.0f))
+            return std::unexpected(EFontError::InvalidSize);
 
-        return false;
+        std::error_code error;
+        if (!std::filesystem::is_regular_file(fontFile, error))
+            return std::unexpected(EFontError::FileNotFound);
+
+        makeCurrent();
+        addDefaultFontIfMissing();
+        ImFont* font = ImGui::GetIO().Fonts->AddFontFromFileTTF(
+            fontFile.string().c_str(), scaledSize(fontSize));
+
+        if (font == nullptr)
+            return std::unexpected(EFontError::LoadFailed);
+
+        m_fonts.emplace(
+            id,
+            LoadedFont { .File = fontFile, .Size = fontSize, .Font = font });
+
+        m_fontsDirty = true;
+        return {};
     }
 
     bool UIManager::UnloadFont(const std::string& id)
     {
-        if (m_fonts.count(id) > 0)
-        {
-            m_fonts.erase(id);
-            return true;
-        }
+        const auto it = m_fonts.find(id);
 
-        return false;
+        if (it == m_fonts.end())
+            return false;
+
+        if (m_activeFont == id)
+            UseDefaultFont();
+
+        m_fonts.erase(it);
+        return true;
     }
 
     bool UIManager::UseFont(const std::string& id)
     {
-        auto foundFont = m_fonts.find(id);
+        const auto it = m_fonts.find(id);
 
-        if (foundFont != m_fonts.end())
-        {
-            ImGui::GetIO().FontDefault = foundFont->second;
-            return true;
-        }
+        if (it == m_fonts.end())
+            return false;
 
-        return false;
+        makeCurrent();
+        ImGui::GetIO().FontDefault = it->second.Font;
+        m_activeFont = id;
+        return true;
     }
 
     void UIManager::UseDefaultFont()
     {
+        makeCurrent();
         ImGui::GetIO().FontDefault = nullptr;
+        m_activeFont.clear();
     }
 
-    void UIManager::EnableEditorLayoutSave(bool value)
+    bool UIManager::SetFontSize(float pixels)
     {
-        if (value)
-            ImGui::GetIO().IniFilename = m_layoutSaveFilename.c_str();
-        else
-            ImGui::GetIO().IniFilename = nullptr;
+        if (!(pixels >= MinFontSize && pixels <= MaxFontSize))
+            return false;
+
+        const auto active = m_fonts.find(m_activeFont);
+        const float baseSize =
+            active != m_fonts.end() ? active->second.Size : DefaultFontSize;
+        const float scale = pixels / baseSize;
+
+        if (scale == m_fontScale)
+            return true;
+
+        m_fontScale = scale;
+        m_rebuildFonts = true;
+        m_fontsDirty = true;
+
+        return true;
     }
 
-    bool UIManager::IsEditorLayoutSaveEnabled() const
+    float UIManager::GetFontSize() const
     {
+        const auto active = m_fonts.find(m_activeFont);
+        const float baseSize =
+            active != m_fonts.end() ? active->second.Size : DefaultFontSize;
+
+        return baseSize * m_fontScale;
+    }
+
+    float UIManager::scaledSize(float size) const
+    {
+        return std::max(1.0f, std::round(size * m_fontScale));
+    }
+
+    void UIManager::addDefaultFontIfMissing()
+    {
+        ImFontAtlas& atlas = *ImGui::GetIO().Fonts;
+
+        if (!atlas.Fonts.empty())
+            return;
+
+        ImFontConfig config;
+        config.SizePixels = scaledSize(DefaultFontSize);
+        atlas.AddFontDefault(&config);
+    }
+
+    void UIManager::rebuildFonts()
+    {
+        ImGuiIO& io = ImGui::GetIO();
+        io.Fonts->Clear();
+        addDefaultFontIfMissing();
+
+        for (auto& [id, font] : m_fonts) {
+            std::error_code error;
+            font.Font =
+                std::filesystem::is_regular_file(font.File, error)
+                    ? io.Fonts->AddFontFromFileTTF(font.File.string().c_str(),
+                                                   scaledSize(font.Size))
+                    : nullptr;
+
+            if (font.Font == nullptr)
+                font.Font = io.Fonts->Fonts.front();
+        }
+
+        const auto active = m_fonts.find(m_activeFont);
+        io.FontDefault =
+            active != m_fonts.end() ? active->second.Font : nullptr;
+    }
+
+    bool UIManager::HasFont(const std::string& id) const
+    {
+        return m_fonts.contains(id);
+    }
+
+    void UIManager::EnableLayoutSave(bool enabled)
+    {
+        makeCurrent();
+        ImGui::GetIO().IniFilename =
+            (enabled && !m_layoutFile.empty()) ? m_layoutFile.c_str() : nullptr;
+    }
+
+    bool UIManager::IsLayoutSaveEnabled() const
+    {
+        makeCurrent();
         return ImGui::GetIO().IniFilename != nullptr;
     }
 
-    void UIManager::SetEditorLayoutSaveFilename(const std::filesystem::path& file)
+    void UIManager::SetLayoutSaveFile(const std::filesystem::path& file)
     {
-        m_layoutSaveFilename = file.string();
-
-        if (IsEditorLayoutSaveEnabled())
-            ImGui::GetIO().IniFilename = m_layoutSaveFilename.c_str();
+        m_layoutFile = file.string();
+        EnableLayoutSave(!m_layoutFile.empty());
     }
 
-    void UIManager::ResetLayout(const std::filesystem::path& file) const
+    std::filesystem::path UIManager::GetLayoutSaveFile() const
     {
-        ImGui::LoadIniSettingsFromDisk(file.string().c_str());
+        return m_layoutFile;
     }
 
-    void UIManager::SetEditorLayoutAutosaveFrequency(float frequency)
+    void UIManager::SetLayoutAutosaveFrequency(float seconds)
     {
-        ImGui::GetIO().IniSavingRate = frequency;
+        makeCurrent();
+        ImGui::GetIO().IniSavingRate = seconds;
     }
 
-    float UIManager::GetEditorLayoutAutosaveFrequency()
+    float UIManager::GetLayoutAutosaveFrequency() const
     {
+        makeCurrent();
         return ImGui::GetIO().IniSavingRate;
     }
 
-    void UIManager::EnableDocking(bool value)
+    void UIManager::LoadLayout(const std::filesystem::path& file) const
     {
-        m_dockingState = value;
-    
-        if (value)
-            ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_DockingEnable;
+        makeCurrent();
+        ImGui::LoadIniSettingsFromDisk(file.string().c_str());
+    }
+
+    void UIManager::EnableDocking(bool enabled)
+    {
+        makeCurrent();
+        ImGuiIO& io = ImGui::GetIO();
+
+        if (enabled)
+            io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
         else
-            ImGui::GetIO().ConfigFlags &= ~ImGuiConfigFlags_DockingEnable;
-    }
-
-    void UIManager::SetCanvas(std::shared_ptr<Modules::Canvas> canvas)
-    {
-        RemoveCanvas();
-        m_currentCanvas = canvas;
-    }
-
-    void UIManager::RemoveCanvas()
-    {
-        m_currentCanvas = nullptr;
-    }
-
-    void UIManager::Render()
-    {
-        if (m_currentCanvas && m_currentCanvas->Draw())
-            ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+            io.ConfigFlags &= ~ImGuiConfigFlags_DockingEnable;
     }
 
     bool UIManager::IsDockingEnabled() const
     {
-        return m_dockingState;
+        makeCurrent();
+        return (ImGui::GetIO().ConfigFlags & ImGuiConfigFlags_DockingEnable) !=
+               0;
     }
-}
+
+    Canvas& UIManager::GetCanvas()
+    {
+        return m_canvas;
+    }
+
+    const Canvas& UIManager::GetCanvas() const
+    {
+        return m_canvas;
+    }
+
+    Renderers::IRenderer& UIManager::GetRenderer() const
+    {
+        return *m_renderer;
+    }
+
+    ImGuiContext* UIManager::GetContext() const
+    {
+        return m_context;
+    }
+
+    void UIManager::Render()
+    {
+        makeCurrent();
+
+        if (std::exchange(m_rebuildFonts, false))
+            rebuildFonts();
+
+        if (std::exchange(m_fontsDirty, false))
+            m_renderer->ReloadFonts();
+
+        m_renderer->NewFrame();
+        ImGui::NewFrame();
+
+        m_canvas.Draw();
+
+        ImGui::Render();
+        m_renderer->RenderDrawData(ImGui::GetDrawData());
+    }
+
+    void UIManager::makeCurrent() const
+    {
+        ImGui::SetCurrentContext(m_context);
+    }
+} // namespace UI
+
