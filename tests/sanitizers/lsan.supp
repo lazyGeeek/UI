@@ -14,3 +14,4 @@ leak:libX11
 leak:libxcb
 leak:libdbus
 leak:libglfw
+leak:libSDL3

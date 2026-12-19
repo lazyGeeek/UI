@@ -14,8 +14,9 @@ application:
   of the application defines its own by deriving from `IPanel`.
 - **A canvas**: the ordered set of panels on screen, with an optional dock
   space.
-- **Renderers**: an ImGui backend for OpenGL 3 or for Vulkan, both on top of
-  GLFW. Exactly one is built, selected with `UI_USE_VULKAN`.
+- **Renderers**: an ImGui backend for OpenGL 3 or for Vulkan, on top of GLFW
+  or SDL3. Exactly one renderer is built, selected with `UI_USE_VULKAN`, and
+  one platform, selected with `UI_PLATFORM`.
 - **A manager**: one `UIManager` that owns the ImGui context, the renderer
   and the canvas, and runs the frame. Modules reach it however the
   application decides; UI depends on no service framework.
@@ -49,12 +50,13 @@ flowchart TB
 
     subgraph ThirdParty["Third party (compiled into libUI)"]
         ImGui["Dear ImGui core"]
-        ImplGlfw["imgui_impl_glfw"]
+        ImplGlfw["imgui_impl_glfw or imgui_impl_sdl3"]
         ImplGL["imgui_impl_opengl3"]
         ImplVk["imgui_impl_vulkan"]
     end
 
-    GLFW["GLFW (shared library, provided by the build)"]
+    Platform["UI::Platform glue (src/platform)"]
+    GLFW["GLFW or SDL3 (shared library, provided by the build)"]
     VulkanSDK["Vulkan loader"]
 
     App -->|"creates, Render()"| Manager
@@ -69,9 +71,10 @@ flowchart TB
     StyleEditor --> ApplyStyle
     OpenGL -.implements.-> IRenderer
     Vulkan -.implements.-> IRenderer
-    OpenGL --> ImplGlfw
+    OpenGL --> Platform
     OpenGL --> ImplGL
-    Vulkan --> ImplGlfw
+    Vulkan --> Platform
+    Platform --> ImplGlfw
     Vulkan --> ImplVk
     Panels --> ImGui
     ImplGlfw --> GLFW
@@ -83,7 +86,8 @@ flowchart TB
 | Manager | `UI` | Owns the ImGui context, the renderer and the canvas; runs a frame; fonts, layout file, docking. |
 | Canvas | `UI` | Thread-safe ordered list of panels; optional dock space over the main viewport. |
 | Panels | `UI::Panels` | `IPanel`, the base of every panel. `WindowPanel` is private, used by UI's own panels. |
-| Renderers | `UI::Renderers` | `IRenderer` contract and the GLFW+OpenGL and GLFW+Vulkan implementations. |
+| Renderers | `UI::Renderers` | `IRenderer` contract and the OpenGL and Vulkan implementations. |
+| Platform | `UI::Platform` | The window type (`NativeWindow`) and private glue to ImGui's GLFW or SDL3 backend, including SDL3's event watch. |
 | Styling | `UI::Styling` | Built-in ImGui styles, the custom dark style, and `StyleEditorPanel`. |
 
 ## Source layout
@@ -200,7 +204,8 @@ classDiagram
   other objects. Each derives from `UI::NonCopyable`, which deletes the copy
   and move operations; its constructor and destructor are protected, so it is
   only ever a base class.
-- **Borrowed handles.** `GLFWwindow*` and every Vulkan handle in
+- **Borrowed handles.** The window (`GLFWwindow*` or `SDL_Window*`), the
+  SDL GL context and every Vulkan handle in
   `VulkanRendererInit` belong to the application and must outlive the
   renderer. The only Vulkan object UI creates is the descriptor pool for ImGui
   textures, which `VulkanRenderer` owns.
@@ -218,7 +223,7 @@ sequenceDiagram
     App->>M: construct(renderer, layoutFile)
     M->>G: CreateContext()
     M->>R: Init()
-    Note over R: GLFW backend + OpenGL3 / Vulkan backend
+    Note over R: GLFW / SDL3 backend + OpenGL3 / Vulkan backend
     alt Init() throws
         M->>G: DestroyContext()
         M-->>App: rethrow
@@ -262,7 +267,7 @@ sequenceDiagram
         M->>R: ReloadFonts()
     end
     M->>R: NewFrame()
-    Note over R: backend NewFrame + GLFW NewFrame (input, display size)
+    Note over R: backend NewFrame + platform NewFrame (input, display size)
     M->>G: NewFrame()
     M->>C: Draw()
     C->>G: DockSpaceOverViewport() (if dock space and docking enabled)
@@ -322,7 +327,7 @@ vkCmdEndRenderPass(commandBuffer);
   `ImGui_ImplVulkan_SetMinImageCount()` asserts when the count changes, and
   `ImGui_ImplVulkan_Shutdown()` also releases the main viewport's platform
   data. So the renderer waits for the device to be idle, then shuts down and
-  re-initializes both the Vulkan and the GLFW backends, keeping its descriptor
+  re-initializes both the Vulkan and the platform backends, keeping its descriptor
   pool.
 - `Shutdown()` waits for the device to be idle before it destroys anything.
 
@@ -404,7 +409,8 @@ panel applies nothing until it is opened.
 ## Renderers
 
 `IRenderer` hides which graphics API draws ImGui. Each implementation is a
-GLFW platform backend paired with a renderer backend. A build contains exactly
+platform backend (GLFW or SDL3, through `src/platform`) paired with a renderer
+backend. A build contains exactly
 one of them: `UI_USE_VULKAN=ON` builds `VulkanRenderer`, `OFF` builds
 `OpenGLRenderer`. Only the selected renderer's source, header, ImGui backend
 and tests are compiled, and only the Vulkan build links the Vulkan loader.
@@ -414,6 +420,33 @@ validate their init struct in the constructor (`std::invalid_argument`) and
 throw `std::runtime_error` from `Init()` when ImGui fails, undoing any partial
 initialization first. `Shutdown()` is idempotent and also runs from the
 destructor.
+
+### Platforms
+
+`UI_PLATFORM` (`GLFW` or `SDL3`) selects which ImGui platform backend is
+compiled, which of `src/platform/glfw_backend.cpp` and `sdl3_backend.cpp` is
+built, and the public definition `UI_PLATFORM_GLFW` or `UI_PLATFORM_SDL3`.
+`ui/platform.hpp` maps `UI::Platform::NativeWindow` to `GLFWwindow` or
+`SDL_Window`, so the renderers' init structs name the right window type and
+need no casts.
+
+The two libraries deliver input differently. GLFW has per-window callbacks,
+which ImGui installs (and chains) when `InstallCallbacks` is true. SDL has one
+event queue that the application drains. To keep the same contract, the SDL3
+glue adds an event watch (`SDL_AddEventWatch`) when `InstallCallbacks` is
+true: SDL calls it for every event as the event is queued, so ImGui sees the
+input whatever loop the application uses (including the Window library's
+`SDL3::PollEvents()`). The watch:
+
+- carries the ImGui context it was created for, and makes it current while
+  it forwards the event, then restores the previous one;
+- ignores events queued from threads other than the main one, because ImGui
+  is not thread-safe;
+- is removed in `Shutdown()`, before the backend, so no event reaches a
+  destroyed context.
+
+With `InstallCallbacks` false, the application calls
+`ImGui_ImplSDL3_ProcessEvent()` itself.
 
 ### Adding a renderer
 
@@ -434,7 +467,7 @@ destructor.
 flowchart LR
     Zip["thirdparty/imgui-*.zip"] -->|build_dependencies.py| Staged["thirdparty/include/imgui"]
     Staged --> ImGuiObj["ui_imgui (OBJECT library)"]
-    Glfw["UI::glfw: parent target, binary folder + include path, or find_package"] --> LibUI
+    Glfw["UI::platform (GLFW or SDL3): parent target, binary folder + include path, or find_package"] --> LibUI
     ImGuiObj -->|objects| LibUI["libUI (SHARED)"]
     Src["src/*.cpp"] --> LibUI
     LibUI --> Tests["ui_tests"]
@@ -457,7 +490,7 @@ flowchart LR
 - **Subproject friendly.** As a subdirectory of another project, UI skips the
   tool checks, the output directory setup and its tests, and uses the parent
   project's settings.
-- **No other dependencies.** UI needs only ImGui, GLFW and, for the Vulkan
+- **No other dependencies.** UI needs only ImGui, GLFW or SDL3 and, for the Vulkan
   renderer, the Vulkan loader. Application-specific glue (such as registering
   the manager with a service locator) lives in the application.
 - **GLFW comes from outside.** ImGui's GLFW backend must call the same GLFW
@@ -470,16 +503,25 @@ flowchart LR
   project: a parent that ships GLFW copies the library into its binary folder
   before adding UI and puts the headers' folder on `CMAKE_INCLUDE_PATH`.
   `UI` links it publicly; the ImGui object library only takes its headers.
+- **SDL3 comes from outside too.** `cmake/UISdl3.cmake` resolves SDL3 the same
+  way: a parent's `SDL3::SDL3` target (the Window library's SDL3 branch
+  defines one), the library in the binary folder with `UI_SDL3_INCLUDE_DIR`,
+  or `find_package(SDL3)`. Whichever platform is chosen, `UI::platform` names
+  its target (an alias to the real target, since an alias cannot point at
+  another alias).
 
 ## Testing strategy
 
 | Level | What | Needs |
 | --- | --- | --- |
 | Unit | Panels, canvas (including concurrent use), styling, the style editor panel, and `UIManager`, through `ImGuiFixture` (a headless ImGui context), `MockRenderer` (records renderer calls) and the test panels `FunctionPanel` and `ContentPanel<T>`. | Nothing |
-| Integration | `OpenGLRenderer` with a hidden window and an OpenGL 3.3 core context. | Display, OpenGL driver |
+| Integration | `OpenGLRenderer` with a hidden window (GLFW or SDL3, through `PlatformFixture`) and an OpenGL 3.3 core context. | Display (SDL3: none, the offscreen driver), OpenGL driver |
+| Integration | SDL3 only: the event watch gives queued events to ImGui, is not added without `InstallCallbacks`, and is removed with the manager. | OpenGL driver |
 | Integration | `VulkanRenderer` drawing into an offscreen image (`VulkanOffscreen`); the test reads the pixels back to check what was drawn. | Display, Vulkan device |
 
-Integration tests skip themselves without a display or GPU. CI runs them
+Integration tests skip themselves without a display or GPU. With SDL3 the
+tests run with `SDL_VIDEO_DRIVER=offscreen` (EGL, no window on screen); set
+`UI_TEST_VIDEO_DRIVER` to `x11` or `wayland` to use a real display. CI runs them
 under Xvfb with Mesa's software drivers (llvmpipe and lavapipe) and sets
 `UI_TESTS_REQUIRE_GPU=1`, which turns those skips into failures. The ASan
 preset loads LeakSanitizer suppressions for graphics drivers from

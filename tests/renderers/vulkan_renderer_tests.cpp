@@ -1,5 +1,5 @@
-#include "glfw_fixture.hpp"
 #include "panels/window_panel.hpp"
+#include "platform_fixture.hpp"
 #include "test_panels.hpp"
 #include "ui/renderers/vulkan_renderer.hpp"
 #include "ui/ui_manager.hpp"
@@ -18,12 +18,12 @@ namespace UI::Renderers
                      std::invalid_argument);
     }
 
-    class VulkanRendererTest : public TestSupport::GlfwFixture
+    class VulkanRendererTest : public TestSupport::PlatformFixture
     {
     protected:
         void SetUp() override
         {
-            CreateHiddenWindow(GLFW_NO_API);
+            CreateHiddenWindow(TestSupport::EGraphicsApi::Vulkan);
 
             if (IsSkipped() || HasFatalFailure())
                 return;

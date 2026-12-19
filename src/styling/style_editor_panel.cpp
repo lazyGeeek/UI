@@ -96,8 +96,10 @@ namespace UI::Styling
 
         float fontSize = m_ui.GetFontSize();
 
-        if (ImGui::InputFloat("Font size", &fontSize, 1.0f, 4.0f, "%.0f px",
-                              ImGuiInputTextFlags_EnterReturnsTrue))
+        // Applied once the edit is done (Enter, focus moved away or a +/-
+        // click), so typing does not rebuild the fonts at every keystroke.
+        ImGui::InputFloat("Font size", &fontSize, 1.0f, 4.0f, "%.0f px");
+        if (ImGui::IsItemDeactivatedAfterEdit())
             m_ui.SetFontSize(std::clamp(fontSize, UIManager::MinFontSize,
                                         UIManager::MaxFontSize));
 

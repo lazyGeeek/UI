@@ -5,7 +5,8 @@
 A C++23 shared library that wraps [Dear ImGui](https://github.com/ocornut/imgui)
 (docking branch) into the user interface layer: panels, a canvas with
 an optional dock space, and an **OpenGL 3** or **Vulkan** renderer, chosen at
-build time, on top of [GLFW](https://www.glfw.org/).
+build time, on top of [GLFW](https://www.glfw.org/) or
+[SDL3](https://libsdl.org/), also chosen at build time.
 
 ---
 
@@ -17,6 +18,7 @@ build time, on top of [GLFW](https://www.glfw.org/).
   - [1. Build Third-Party Dependencies](#1-build-third-party-dependencies)
   - [2. Configure and Build](#2-configure-and-build)
   - [3. Choose the Renderer: OpenGL or Vulkan](#3-choose-the-renderer-opengl-or-vulkan)
+  - [Choose the Platform: GLFW or SDL3](#choose-the-platform-glfw-or-sdl3)
   - [4. Run Tests](#4-run-tests)
 - [Usage](#usage)
   - [1. Create the UIManager](#1-create-the-uimanager)
@@ -56,8 +58,9 @@ flowchart LR
 | `UI::Panels::IPanel` | `ui/panels/panel.hpp` | The panel interface: derive from it and implement `Draw()`. |
 | `UI::NonCopyable` | `ui/non_copyable.hpp` | Base that deletes copy and move; used by panels, the canvas, renderers and the manager. |
 | `UI::Renderers::IRenderer` | `ui/renderers/renderer.hpp` | The backend interface. |
-| `UI::Renderers::OpenGLRenderer` | `ui/renderers/opengl_renderer.hpp` | GLFW + OpenGL 3 backend. |
-| `UI::Renderers::VulkanRenderer` | `ui/renderers/vulkan_renderer.hpp` | GLFW + Vulkan backend. |
+| `UI::Renderers::OpenGLRenderer` | `ui/renderers/opengl_renderer.hpp` | OpenGL 3 backend, on GLFW or SDL3. |
+| `UI::Renderers::VulkanRenderer` | `ui/renderers/vulkan_renderer.hpp` | Vulkan backend, on GLFW or SDL3. |
+| `UI::Platform::NativeWindow` | `ui/platform.hpp` | The window type of the platform: `GLFWwindow` or `SDL_Window`. |
 | `UI::Styling::ApplyStyle` | `ui/styling/style.hpp` | ImGui styles and a custom dark style. |
 | `UI::Styling::StyleEditorPanel` | `ui/styling/style_editor_panel.hpp` | A window to pick a style preset and edit every style value. |
 
@@ -75,7 +78,8 @@ Design and internals are described in [docs/Architecture.md](docs/Architecture.m
 | **Build generator** | Ninja |
 | **Python** | 3.x, for the dependency script |
 | **Vulkan SDK / loader** | Only with `UI_USE_VULKAN=ON` |
-| **GLFW** | 3.3+, not bundled: from the build's binary folder plus an include path, an installed GLFW (`libglfw3-dev`), or a parent's `glfw` target; see [GLFW](#glfw) |
+| **GLFW** | 3.3+ with `UI_PLATFORM=GLFW` (default), not bundled: from the build's binary folder plus an include path, an installed GLFW (`libglfw3-dev`), or a parent's `glfw` target; see [GLFW](#glfw) |
+| **SDL3** | 3.2+ with `UI_PLATFORM=SDL3`, not bundled: a parent's `SDL3::SDL3` target, the build's binary folder plus an include path, or an installed SDL3; see [SDL3](#sdl3) |
 
 GoogleTest is downloaded automatically when tests are enabled, unless it is
 already installed.
@@ -92,8 +96,8 @@ From the project root:
 python3 thirdparty/build_dependencies.py   # Windows: python thirdparty\build_dependencies.py
 ```
 
-The script unpacks ImGui from `thirdparty/imgui-1.90.1.zip` (docking branch,
-1.90.2 WIP) into `thirdparty/include/imgui`: sources, backends and fonts
+The script unpacks ImGui from `thirdparty/imgui-1.91.9b-docking.zip`
+(docking branch, 1.91.9b) into `thirdparty/include/imgui`: sources, backends and fonts
 (`misc/fonts`). ImGui is compiled into `libUI`. The script exits with a
 non-zero code when a step fails.
 
@@ -124,6 +128,24 @@ cmake --preset tests -DUI_GLFW_INCLUDE_DIR=/path/to/glfw/include
 
 If none is found, configuring stops with a message listing these options and
 the binary folder it searched.
+
+#### SDL3
+
+With `UI_PLATFORM=SDL3`, SDL3 is not bundled either, for the same reason. UI
+takes the first of these (`-- UI uses SDL3 ...`):
+
+1. An `SDL3::SDL3` target that the parent defines before adding UI. The SDL3
+   branch of [Window](https://github.com/lazyGeeek/Window) defines it, so
+   adding Window first is enough.
+2. The SDL3 library in the build's binary output folder, with the headers
+   found through `UI_SDL3_INCLUDE_DIR`, `CMAKE_INCLUDE_PATH` or
+   `CMAKE_PREFIX_PATH`.
+3. An installed SDL 3.2+, through `find_package(SDL3)`: for example
+   `sudo apt install libsdl3-dev` (Ubuntu 25.04+), or `-DSDL3_DIR=<dir>`.
+
+```sh
+cmake --preset tests -DUI_PLATFORM=SDL3 -DUI_SDL3_INCLUDE_DIR=/path/to/sdl/include
+```
 
 ### 2. Configure and Build
 
@@ -195,6 +217,23 @@ application code can select the matching renderer:
 Including the other renderer's header stops the build with a message saying
 how to reconfigure.
 
+### Choose the Platform: GLFW or SDL3
+
+`UI_PLATFORM` picks the windowing library ImGui's platform backend (input,
+cursor, clipboard, display size) talks to: `GLFW` (default) or `SDL3`. Either
+works with either renderer. The renderers' `Window` field is a
+`UI::Platform::NativeWindow*`: a `GLFWwindow*` or an `SDL_Window*`.
+
+| | GLFW | SDL3 |
+| --- | --- | --- |
+| Window | `GLFWwindow*` | `SDL_Window*` |
+| OpenGL context | the window's | `OpenGLRendererInit::GLContext` = the `SDL_GLContext` |
+| `InstallCallbacks = true` | ImGui installs GLFW callbacks (chained to yours) | UI adds an SDL event watch that gives every event to ImGui as it is queued; poll events as usual |
+| `InstallCallbacks = false` | call the `ImGui_ImplGlfw_*Callback` functions | call `ImGui_ImplSDL3_ProcessEvent(&event)` for each event |
+
+With SDL3, events pushed from threads other than the main one are not given
+to ImGui. The watch is removed when the renderer shuts down.
+
 ### 4. Run Tests
 
 ```sh
@@ -241,7 +280,7 @@ window's OpenGL context must be current when the UI renders. For Vulkan, see
 
 #include <GLFW/glfw3.h>
 
-void RunOpenGL(GLFWwindow* window)
+void RunOpenGL(GLFWwindow* window) // UI_PLATFORM=GLFW
 {
     // The second argument is the layout file (optional).
     UI::UIManager ui{std::make_unique<UI::Renderers::OpenGLRenderer>(
@@ -258,6 +297,28 @@ void RunOpenGL(GLFWwindow* window)
         glfwSwapBuffers(window);
     }
 } // ui is destroyed here, before the window
+```
+
+With SDL3 (`UI_PLATFORM=SDL3`), pass the GL context too:
+
+```cpp
+#include <SDL3/SDL.h>
+
+void RunOpenGL(SDL_Window* window, SDL_GLContext context)
+{
+    UI::UIManager ui{std::make_unique<UI::Renderers::OpenGLRenderer>(
+        UI::Renderers::OpenGLRendererInit{.Window = window,
+                                          .GLContext = context,
+                                          .GlslVersion = "#version 410"})};
+
+    for (bool running = true; running;) {
+        // ImGui already saw each event through UI's event watch.
+        for (SDL_Event event; SDL_PollEvent(&event);)
+            running = event.type != SDL_EVENT_QUIT;
+        ui.Render();
+        SDL_GL_SwapWindow(window);
+    }
+}
 ```
 
 Things to know about the manager:
@@ -443,7 +504,8 @@ void RunVulkan(const UI::Renderers::VulkanRendererInit& init)
 } // ui is destroyed here, before the device
 ```
 
-`VulkanRendererInit` takes the `GLFWwindow*`, `VkInstance`,
+`VulkanRendererInit` takes the window (`GLFWwindow*` or `SDL_Window*`), the
+instance's `ApiVersion` (optional), `VkInstance`,
 `VkPhysicalDevice`, `VkDevice`, queue family and queue, `VkRenderPass` and
 subpass, and the swap chain's image counts (at least 2). The constructor
 throws `std::invalid_argument` for a missing handle. `Render()` throws
@@ -504,13 +566,17 @@ explicitly during shutdown.
 | CMake option | Default | Description |
 | --- | --- | --- |
 | `UI_USE_VULKAN` | `OFF` | `ON`: build the Vulkan renderer (needs the Vulkan SDK). `OFF`: build the OpenGL 3 renderer. |
+| `UI_PLATFORM` | `GLFW` | `GLFW` or `SDL3`: the windowing library ImGui attaches to; see [Choose the Platform](#choose-the-platform-glfw-or-sdl3). |
+| `UI_SDL3_INCLUDE_DIR` | empty | Folder containing `SDL3/SDL.h`, a hint for when the SDL3 library comes from the binary folder; see [SDL3](#sdl3). |
+| `UI_TEST_VIDEO_DRIVER` | `offscreen` | SDL3 only: the video driver the tests use (`offscreen` needs no display). |
 | `UI_GLFW_INCLUDE_DIR` | empty | Folder containing `GLFW/glfw3.h`, a hint for when the GLFW library comes from the binary folder; see [GLFW](#glfw). |
 | `UI_STRICT` | `ON` when top-level | Warnings as errors; clang-tidy in Debug. |
 | `BUILD_TESTING` | `OFF` | Build the GoogleTest suite (set by the test presets). |
 | `ENABLE_ASAN` / `ENABLE_TSAN` / `ENABLE_COVERAGE` | `OFF` | Instrumentation (set by the presets). |
 
 Exactly one of the public compile definitions `UI_USE_VULKAN` and
-`UI_USE_OPENGL` is set for code that links to `UI`.
+`UI_USE_OPENGL`, and one of `UI_PLATFORM_GLFW` and `UI_PLATFORM_SDL3`, is set
+for code that links to `UI`.
 
 ### As a Subproject
 
@@ -522,15 +588,24 @@ Before adding UI, the parent:
 
 - sets `UI_USE_VULKAN` to the graphics API of its window, so that the window
   and the UI agree;
-- provides GLFW, the same one its window uses: a `glfw` target, or the
-  library in its binary output folder with the headers' folder on
-  `CMAKE_INCLUDE_PATH` (see [GLFW](#glfw)).
+- sets `UI_PLATFORM` to its window's library;
+- provides GLFW or SDL3, the same one its window uses: a `glfw` or
+  `SDL3::SDL3` target, or the library in its binary output folder with the
+  headers' folder on `CMAKE_INCLUDE_PATH` (see [GLFW](#glfw), [SDL3](#sdl3)).
 
 ```cmake
 set(UI_USE_VULKAN ON CACHE BOOL "" FORCE)
 list(APPEND CMAKE_INCLUDE_PATH "${GLFW_INCLUDE_DIR}") # folder with GLFW/glfw3.h
 add_subdirectory(UI)
 target_link_libraries(MyApp PRIVATE UI::UI)
+```
+
+With the SDL3 branch of Window, which defines `SDL3::SDL3`:
+
+```cmake
+add_subdirectory(Window)
+set(UI_PLATFORM SDL3 CACHE STRING "" FORCE)
+add_subdirectory(UI)
 ```
 
 ---
@@ -546,18 +621,20 @@ UI/
 │   ├── UIProjectOptions.cmake      Warnings, clang-tidy, sanitizers, coverage
 │   ├── UIRemoveCoverageData.cmake  Deletes stale .gcda files before linking
 │   ├── UIGlfw.cmake                Finds GLFW (parent target, binary folder, installed)
+│   ├── UISdl3.cmake                Finds SDL3 (parent target, binary folder, installed)
 │   └── UIThirdParty.cmake          ImGui object library, Vulkan
 ├── docs/Architecture.md       Design and internals
 ├── include/ui/                Public headers
-│   ├── ui_manager.hpp, canvas.hpp, non_copyable.hpp
+│   ├── ui_manager.hpp, canvas.hpp, non_copyable.hpp, platform.hpp
 │   ├── panels/                IPanel
 │   ├── renderers/             IRenderer, OpenGLRenderer, VulkanRenderer
 │   └── styling/               Styles, StyleEditorPanel
 ├── src/                       Implementation (mirrors include/ui) and private headers
-│   └── panels/window_panel.hpp  WindowPanel: private window used by StyleEditorPanel
+│   ├── panels/window_panel.hpp  WindowPanel: private window used by StyleEditorPanel
+│   └── platform/              ImGui platform backend glue: GLFW or SDL3 (event watch)
 ├── tests/                     GoogleTest suite (mirrors src)
 │   ├── sanitizers/lsan.supp   LeakSanitizer suppressions for drivers
-│   └── support/               ImGui/GLFW fixtures, mock renderer, test panels, Vulkan offscreen target
+│   └── support/               ImGui/platform (GLFW or SDL3) fixtures, mock renderer, test panels, Vulkan offscreen target
 ├── thirdparty/                Dependency archives and build script
 ├── CMakeLists.txt
 └── CMakePresets.json
@@ -580,11 +657,12 @@ with Clang 21:
 | `release` | Optimized build. |
 | `clang-format` | Checks formatting against `.clang-format`. |
 
-The `tests`, `asan`, `coverage` and `release` jobs run twice, once per
-renderer (`UI_USE_VULKAN=OFF` and `ON`).
+The `tests`, `asan`, `coverage` and `release` jobs run once per renderer
+(`UI_USE_VULKAN=OFF` and `ON`) on GLFW; `tests` and `asan` also run per
+renderer on SDL3.
 
-CI installs GLFW from `libglfw3-dev`; the dependency script only unpacks
-ImGui.
+CI installs GLFW from `libglfw3-dev` and builds SDL3 from source (Ubuntu
+24.04 has no SDL3 package); the dependency script only unpacks ImGui.
 
 ---
 
@@ -592,7 +670,8 @@ ImGui.
 
 | Dependency | Version | Role |
 | --- | --- | --- |
-| [Dear ImGui](https://github.com/ocornut/imgui) | 1.90.2 WIP (docking) | Immediate-mode UI, compiled into `libUI` |
-| [GLFW](https://www.glfw.org/) | 3.3+ | Platform backend (input, display size); not bundled, see [GLFW](#glfw) |
+| [Dear ImGui](https://github.com/ocornut/imgui) | 1.91.9b (docking) | Immediate-mode UI, compiled into `libUI` |
+| [GLFW](https://www.glfw.org/) | 3.3+ | Platform backend with `UI_PLATFORM=GLFW`; not bundled, see [GLFW](#glfw) |
+| [SDL3](https://libsdl.org/) | 3.2+ | Platform backend with `UI_PLATFORM=SDL3`; not bundled, see [SDL3](#sdl3) |
 | [Vulkan SDK](https://vulkan.lunarg.com/) | 1.3+ | Vulkan renderer (only with `UI_USE_VULKAN=ON`) |
 | [GoogleTest](https://github.com/google/googletest) | 1.17.0 | Unit tests (`FetchContent`) |

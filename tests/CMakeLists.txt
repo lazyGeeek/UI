@@ -13,6 +13,11 @@ FetchContent_MakeAvailable(googletest)
 
 file(GLOB_RECURSE UI_TEST_SOURCES CONFIGURE_DEPENDS "*.cpp")
 list(FILTER UI_TEST_SOURCES EXCLUDE REGEX "/renderers/${UI_UNUSED_RENDERER}_tests\\.cpp$")
+list(FILTER UI_TEST_SOURCES EXCLUDE REGEX "/platform/${UI_UNUSED_PLATFORM}_backend_tests\\.cpp$")
+if(UI_USE_VULKAN)
+    # The platform tests drive ImGui through the OpenGL renderer.
+    list(FILTER UI_TEST_SOURCES EXCLUDE REGEX "/platform/")
+endif()
 
 add_executable(ui_tests ${UI_TEST_SOURCES})
 target_link_libraries(ui_tests PRIVATE UI GTest::gtest_main)
@@ -26,6 +31,12 @@ ui_set_project_options(ui_tests)
 source_group(TREE "${CMAKE_CURRENT_SOURCE_DIR}" FILES ${UI_TEST_SOURCES})
 
 set(UI_TEST_ENVIRONMENT "")
+if(UI_PLATFORM STREQUAL "SDL3")
+    # SDL's offscreen driver needs no display; set UI_TEST_VIDEO_DRIVER to
+    # x11 or wayland to test with a real one.
+    set(UI_TEST_VIDEO_DRIVER "offscreen" CACHE STRING "SDL video driver for the unit tests")
+    list(APPEND UI_TEST_ENVIRONMENT "SDL_VIDEO_DRIVER=${UI_TEST_VIDEO_DRIVER}")
+endif()
 if(ENABLE_ASAN)
     list(APPEND UI_TEST_ENVIRONMENT
         "LSAN_OPTIONS=suppressions=${CMAKE_CURRENT_SOURCE_DIR}/sanitizers/lsan.supp:print_suppressions=0")

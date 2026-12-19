@@ -12,6 +12,8 @@ project(UI LANGUAGES C CXX)
 # ---- Options -----------------------------------------------------------------
 
 option(UI_USE_VULKAN "Render ImGui with Vulkan (ON) or OpenGL 3 (OFF)" OFF)
+set(UI_PLATFORM "GLFW" CACHE STRING "Windowing library ImGui attaches to: GLFW or SDL3")
+set_property(CACHE UI_PLATFORM PROPERTY STRINGS GLFW SDL3)
 option(UI_STRICT "Warnings as errors and clang-tidy in Debug" ${PROJECT_IS_TOP_LEVEL})
 option(BUILD_TESTING "Build the unit tests" OFF)
 option(ENABLE_ASAN "Build with ASan and UBSan" OFF)
@@ -26,6 +28,15 @@ else()
     set(UI_UNUSED_RENDERER "vulkan_renderer")
 endif()
 message(STATUS "UI renderer: ${UI_RENDERER}")
+
+if(UI_PLATFORM STREQUAL "GLFW")
+    set(UI_UNUSED_PLATFORM "sdl3")
+elseif(UI_PLATFORM STREQUAL "SDL3")
+    set(UI_UNUSED_PLATFORM "glfw")
+else()
+    message(FATAL_ERROR "UI_PLATFORM must be GLFW or SDL3, not '${UI_PLATFORM}'")
+endif()
+message(STATUS "UI platform: ${UI_PLATFORM}")
 
 if(PROJECT_IS_TOP_LEVEL)
     ui_check_compiler()
@@ -55,6 +66,9 @@ file(GLOB_RECURSE UI_SOURCES CONFIGURE_DEPENDS "src/*.cpp")
 file(GLOB_RECURSE UI_HEADERS CONFIGURE_DEPENDS "include/ui/*.hpp" "include/ui/*.inl")
 list(FILTER UI_SOURCES EXCLUDE REGEX "/src/renderers/${UI_UNUSED_RENDERER}\\.cpp$")
 list(FILTER UI_HEADERS EXCLUDE REGEX "/include/ui/renderers/${UI_UNUSED_RENDERER}\\.hpp$")
+list(FILTER UI_SOURCES EXCLUDE REGEX "/src/platform/${UI_UNUSED_PLATFORM}_backend\\.cpp$")
+file(GLOB_RECURSE UI_PRIVATE_HEADERS CONFIGURE_DEPENDS "src/*.hpp")
+list(APPEND UI_HEADERS ${UI_PRIVATE_HEADERS})
 
 add_library(UI SHARED ${UI_SOURCES} ${UI_HEADERS})
 add_library(UI::UI ALIAS UI)
@@ -63,7 +77,8 @@ target_include_directories(UI
     PUBLIC "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>"
     PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_compile_definitions(UI PUBLIC
-    $<IF:$<BOOL:${UI_USE_VULKAN}>,UI_USE_VULKAN,UI_USE_OPENGL>)
+    $<IF:$<BOOL:${UI_USE_VULKAN}>,UI_USE_VULKAN,UI_USE_OPENGL>
+    UI_PLATFORM_${UI_PLATFORM})
 
 ui_link_thirdparty(UI)
 ui_set_project_options(UI)

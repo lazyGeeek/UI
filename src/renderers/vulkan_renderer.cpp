@@ -1,6 +1,7 @@
 #include "ui/renderers/vulkan_renderer.hpp"
 
-#include <backends/imgui_impl_glfw.h>
+#include "platform/platform_backend.hpp"
+
 #include <backends/imgui_impl_vulkan.h>
 #include <imgui.h>
 
@@ -90,10 +91,7 @@ namespace UI::Renderers
 
     void VulkanRenderer::initPlatformBackend()
     {
-        if (!ImGui_ImplGlfw_InitForVulkan(m_init.Window,
-                                          m_init.InstallCallbacks))
-            throw std::runtime_error(
-                "VulkanRenderer: failed to initialize the ImGui GLFW backend");
+        Platform::InitForVulkan(m_init.Window, m_init.InstallCallbacks);
 
         m_platformInitialized = true;
     }
@@ -101,25 +99,30 @@ namespace UI::Renderers
     void VulkanRenderer::initVulkanBackend()
     {
         ImGui_ImplVulkan_InitInfo info {
+            .ApiVersion = m_init.ApiVersion,
             .Instance = m_init.Instance,
             .PhysicalDevice = m_init.PhysicalDevice,
             .Device = m_init.Device,
             .QueueFamily = m_init.QueueFamily,
             .Queue = m_init.Queue,
-            .PipelineCache = m_init.PipelineCache,
             .DescriptorPool = m_descriptorPool,
-            .Subpass = m_init.Subpass,
+            .RenderPass = m_init.RenderPass,
             .MinImageCount = m_init.MinImageCount,
             .ImageCount = m_init.ImageCount,
             .MSAASamples = m_init.MSAASamples,
+            .PipelineCache = m_init.PipelineCache,
+            .Subpass = m_init.Subpass,
+            .DescriptorPoolSize = 0,
             .UseDynamicRendering = false,
-            .ColorAttachmentFormat = VK_FORMAT_UNDEFINED,
+#ifdef IMGUI_IMPL_VULKAN_HAS_DYNAMIC_RENDERING
+            .PipelineRenderingCreateInfo = {},
+#endif
             .Allocator = m_init.Allocator,
             .CheckVkResultFn = checkVkResult,
             .MinAllocationSize = 0,
         };
 
-        if (!ImGui_ImplVulkan_Init(&info, m_init.RenderPass))
+        if (!ImGui_ImplVulkan_Init(&info))
             throw std::runtime_error("VulkanRenderer: failed to initialize the "
                                      "ImGui Vulkan backend");
 
@@ -136,7 +139,7 @@ namespace UI::Renderers
             ImGui_ImplVulkan_Shutdown();
 
         if (m_platformInitialized)
-            ImGui_ImplGlfw_Shutdown();
+            Platform::Shutdown();
 
         destroyDescriptorPool();
 
@@ -148,7 +151,7 @@ namespace UI::Renderers
     void VulkanRenderer::NewFrame()
     {
         ImGui_ImplVulkan_NewFrame();
-        ImGui_ImplGlfw_NewFrame();
+        Platform::NewFrame();
     }
 
     void VulkanRenderer::RenderDrawData(ImDrawData* drawData)
@@ -198,7 +201,7 @@ namespace UI::Renderers
         checkVkResult(vkDeviceWaitIdle(m_init.Device));
         ImGui_ImplVulkan_Shutdown();
         m_initialized = false;
-        ImGui_ImplGlfw_Shutdown();
+        Platform::Shutdown();
         m_platformInitialized = false;
 
         try {

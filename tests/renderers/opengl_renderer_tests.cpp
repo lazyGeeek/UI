@@ -1,5 +1,5 @@
-#include "glfw_fixture.hpp"
 #include "panels/window_panel.hpp"
+#include "platform_fixture.hpp"
 #include "test_panels.hpp"
 #include "ui/renderers/opengl_renderer.hpp"
 #include "ui/ui_manager.hpp"
@@ -17,27 +17,27 @@ namespace UI::Renderers
                      std::invalid_argument);
     }
 
-    class OpenGLRendererTest : public TestSupport::GlfwFixture
+    class OpenGLRendererTest : public TestSupport::PlatformFixture
     {
     protected:
         using GlGetError = unsigned int (*)();
 
         void SetUp() override
         {
-            CreateHiddenWindow(GLFW_OPENGL_API);
+            CreateHiddenWindow(TestSupport::EGraphicsApi::OpenGL);
 
             if (IsSkipped() || HasFatalFailure())
                 return;
 
-            glfwMakeContextCurrent(m_window);
-            m_glGetError =
-                reinterpret_cast<GlGetError>(glfwGetProcAddress("glGetError"));
+            MakeContextCurrent();
+            m_glGetError = GetGLProcAddress<GlGetError>("glGetError");
             ASSERT_NE(m_glGetError, nullptr);
         }
 
         [[nodiscard]] OpenGLRendererInit MakeInit() const
         {
             return OpenGLRendererInit { .Window = m_window,
+                                        .GLContext = m_glContext,
                                         .GlslVersion = "#version 330",
                                         .InstallCallbacks = true };
         }
@@ -69,7 +69,7 @@ namespace UI::Renderers
 
         for (int frame = 0; frame < 3; ++frame) {
             manager.Render();
-            glfwSwapBuffers(m_window);
+            SwapBuffers();
         }
 
         EXPECT_GT(ImGui::GetDrawData()->TotalVtxCount, 0);

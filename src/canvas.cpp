@@ -78,7 +78,7 @@ namespace UI
         if (m_dockspace &&
             (ImGui::GetIO().ConfigFlags & ImGuiConfigFlags_DockingEnable) != 0)
             ImGui::DockSpaceOverViewport(
-                ImGui::GetMainViewport(),
+                0, ImGui::GetMainViewport(),
                 ImGuiDockNodeFlags_PassthruCentralNode);
 
         for (const auto& panel : GetPanels())

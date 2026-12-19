@@ -1,6 +1,7 @@
 #include "ui/renderers/opengl_renderer.hpp"
 
-#include <backends/imgui_impl_glfw.h>
+#include "platform/platform_backend.hpp"
+
 #include <backends/imgui_impl_opengl3.h>
 #include <imgui.h>
 
@@ -27,10 +28,8 @@ namespace UI::Renderers
         if (m_initialized)
             return;
 
-        if (!ImGui_ImplGlfw_InitForOpenGL(m_init.Window,
-                                          m_init.InstallCallbacks))
-            throw std::runtime_error(
-                "OpenGLRenderer: failed to initialize the ImGui GLFW backend");
+        Platform::InitForOpenGL(m_init.Window, m_init.GLContext,
+                                m_init.InstallCallbacks);
 
         m_platformInitialized = true;
 
@@ -54,7 +53,7 @@ namespace UI::Renderers
         m_initialized = false;
 
         if (m_platformInitialized)
-            ImGui_ImplGlfw_Shutdown();
+            Platform::Shutdown();
 
         m_platformInitialized = false;
     }
@@ -62,7 +61,7 @@ namespace UI::Renderers
     void OpenGLRenderer::NewFrame()
     {
         ImGui_ImplOpenGL3_NewFrame();
-        ImGui_ImplGlfw_NewFrame();
+        Platform::NewFrame();
     }
 
     void OpenGLRenderer::RenderDrawData(ImDrawData* drawData)

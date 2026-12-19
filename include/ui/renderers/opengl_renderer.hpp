@@ -4,18 +4,20 @@
 #error "UI is built with Vulkan; reconfigure with -DUI_USE_VULKAN=OFF"
 #endif
 
+#include "ui/platform.hpp"
 #include "ui/renderers/renderer.hpp"
 
 #include <string>
 #include <string_view>
 
-struct GLFWwindow;
-
 namespace UI::Renderers
 {
     struct OpenGLRendererInit
     {
-        GLFWwindow* Window = nullptr;
+        // A GLFWwindow* or an SDL_Window*, depending on UI_PLATFORM.
+        Platform::NativeWindow* Window = nullptr;
+        // SDL3 only: the window's SDL_GLContext. Ignored with GLFW.
+        void* GLContext = nullptr;
         std::string GlslVersion;
         bool InstallCallbacks = true;
     };

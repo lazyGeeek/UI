@@ -15,10 +15,11 @@ permissions:
 
 env:
   LLVM_VERSION: "21"
+  SDL3_VERSION: "3.4.22"
 
 jobs:
   build-and-test:
-    name: ${{ matrix.preset }} (${{ matrix.renderer }})
+    name: ${{ matrix.preset }} (${{ matrix.renderer }}, ${{ matrix.platform }})
     runs-on: ubuntu-24.04
     timeout-minutes: 45
 
@@ -27,6 +28,12 @@ jobs:
       matrix:
         preset: [tests, asan, coverage, release]
         renderer: [opengl, vulkan]
+        platform: [glfw]
+        include:
+          - { preset: tests, renderer: opengl, platform: sdl3 }
+          - { preset: tests, renderer: vulkan, platform: sdl3 }
+          - { preset: asan, renderer: opengl, platform: sdl3 }
+          - { preset: asan, renderer: vulkan, platform: sdl3 }
 
     env:
       UI_TESTS_REQUIRE_GPU: "1"
@@ -59,6 +66,30 @@ jobs:
             libgl1 libglx-mesa0 libgl1-mesa-dri \
             xvfb
 
+      # Ubuntu 24.04 has no SDL3 package: build the release from source.
+      - name: Cache SDL3
+        if: matrix.platform == 'sdl3'
+        id: sdl3-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/sdl3
+          key: sdl3-${{ env.SDL3_VERSION }}-ubuntu-24.04
+
+      - name: Build SDL3
+        if: matrix.platform == 'sdl3' && steps.sdl3-cache.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get install -y \
+            libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev \
+            libxi-dev libxss-dev libxtst-dev libxkbcommon-dev libwayland-dev \
+            libegl1-mesa-dev libgl1-mesa-dev libdrm-dev libgbm-dev
+          wget -qO sdl.tar.gz "https://github.com/libsdl-org/SDL/releases/download/release-${SDL3_VERSION}/SDL3-${SDL3_VERSION}.tar.gz"
+          tar -xzf sdl.tar.gz
+          cmake -S "SDL3-${SDL3_VERSION}" -B sdl-build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$HOME/sdl3" \
+            -DSDL_SHARED=ON -DSDL_STATIC=OFF -DSDL_TEST_LIBRARY=OFF -DSDL_TESTS=OFF
+          cmake --build sdl-build
+          cmake --install sdl-build
+
       - name: Build third-party dependencies
         run: python3 thirdparty/build_dependencies.py
 
@@ -70,13 +101,17 @@ jobs:
         run: >
           cmake --preset ${{ matrix.preset }}
           -DUI_USE_VULKAN=${{ matrix.renderer == 'vulkan' && 'ON' || 'OFF' }}
+          -DUI_PLATFORM=${{ matrix.platform == 'sdl3' && 'SDL3' || 'GLFW' }}
+          -DCMAKE_PREFIX_PATH=$HOME/sdl3
 
       - name: Build
         run: cmake --build --preset ${{ matrix.preset }} -- -k 0
 
       - name: Test
         if: matrix.preset != 'release'
-        run: xvfb-run --auto-servernum --server-args="-screen 0 1280x720x24" ctest --preset ${{ matrix.preset }}
+        run: |
+          export LD_LIBRARY_PATH="$HOME/sdl3/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+          xvfb-run --auto-servernum --server-args="-screen 0 1280x720x24" ctest --preset ${{ matrix.preset }}
 
       - name: Coverage report
         if: matrix.preset == 'coverage'

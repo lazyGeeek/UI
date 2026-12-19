@@ -15,7 +15,7 @@ import sys
 
 from zipfile import ZipFile
 
-IMGUI_VERSION = "1.90.1"
+IMGUI_VERSION = "1.91.9b-docking"
 
 script_dir = os.path.dirname(os.path.abspath(__file__))
 temp_dir = os.path.join(script_dir, "temp")

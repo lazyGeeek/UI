@@ -1,31 +1,6 @@
 set(UI_GLFW_INCLUDE_DIR "" CACHE PATH
     "Folder containing GLFW/glfw3.h (optional search hint)")
 
-# find_library() cannot evaluate $<CONFIG>: expand it for each configuration.
-function(ui_binary_output_dirs out_var)
-    if(CMAKE_CONFIGURATION_TYPES)
-        set(configs ${CMAKE_CONFIGURATION_TYPES})
-    else()
-        set(configs "${CMAKE_BUILD_TYPE}")
-    endif()
-
-    set(dirs "")
-    foreach(kind IN ITEMS LIBRARY RUNTIME ARCHIVE)
-        foreach(config IN LISTS configs)
-            string(TOUPPER "${config}" config_upper)
-            foreach(dir IN ITEMS "${CMAKE_${kind}_OUTPUT_DIRECTORY}"
-                                 "${CMAKE_${kind}_OUTPUT_DIRECTORY_${config_upper}}")
-                if(dir)
-                    string(REPLACE "$<CONFIG>" "${config}" dir "${dir}")
-                    list(APPEND dirs "${dir}")
-                endif()
-            endforeach()
-        endforeach()
-    endforeach()
-    list(REMOVE_DUPLICATES dirs)
-    set(${out_var} "${dirs}" PARENT_SCOPE)
-endfunction()
-
 # ---- 1. A parent's target ----------------------------------------------------
 
 if(TARGET glfw)

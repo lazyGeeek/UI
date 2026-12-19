@@ -252,7 +252,8 @@ namespace UI
     {
         std::string DockspaceWindowName()
         {
-            return std::format("DockSpaceViewport_{:08X}",
+            // The host window ImGui::DockSpaceOverViewport() creates.
+            return std::format("WindowOverViewport_{:08X}",
                                ImGui::GetMainViewport()->ID);
         }
     } // namespace

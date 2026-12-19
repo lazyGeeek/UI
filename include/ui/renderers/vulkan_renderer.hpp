@@ -4,6 +4,7 @@
 #error "UI is built with OpenGL; reconfigure with -DUI_USE_VULKAN=ON"
 #endif
 
+#include "ui/platform.hpp"
 #include "ui/renderers/renderer.hpp"
 
 #include <vulkan/vulkan.h>
@@ -11,14 +12,16 @@
 #include <cstdint>
 #include <string_view>
 
-struct GLFWwindow;
-
 namespace UI::Renderers
 {
     struct VulkanRendererInit
     {
-        GLFWwindow* Window = nullptr;
+        // A GLFWwindow* or an SDL_Window*, depending on UI_PLATFORM.
+        Platform::NativeWindow* Window = nullptr;
 
+        // The instance's Vulkan API version (VkApplicationInfo::apiVersion);
+        // 0 lets ImGui assume the header's version.
+        uint32_t ApiVersion = 0;
         VkInstance Instance = VK_NULL_HANDLE;
         VkPhysicalDevice PhysicalDevice = VK_NULL_HANDLE;
         VkDevice Device = VK_NULL_HANDLE;
